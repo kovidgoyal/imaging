@@ -8,6 +8,7 @@ import (
 
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/types"
+	"github.com/rwcarlsen/goexif/exif"
 	"github.com/stretchr/testify/require"
 )
 
@@ -89,6 +90,31 @@ func TestJXLHeaders(t *testing.T) {
 	e, err := md.Exif()
 	require.NoError(t, err)
 	require.NotNil(t, e)
+
+	// Brotli compressed Exif box
+	_, md2 := load(t, "orientation6-brob-exif.jxl")
+	e2, err := md2.Exif()
+	require.NoError(t, err)
+	require.NotNil(t, e2)
+	o, err := e2.Get(exif.Orientation)
+	require.NoError(t, err)
+	ov, err := o.Int(0)
+	require.NoError(t, err)
+	require.Equal(t, 6, ov)
+
+	// Corrupt brotli data is ignored
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "jxl", "orientation6-brob-exif.jxl"))
+	require.NoError(t, err)
+	idx := bytes.Index(data, []byte("brobExif")) + 8
+	for i := idx; i < idx+16; i++ {
+		data[i] = 0xff
+	}
+	md, err = ExtractMetadata(bytes.NewReader(data))
+	require.NoError(t, err)
+	require.Equal(t, uint32(50), md.PixelWidth)
+	e, err = md.Exif()
+	require.NoError(t, err)
+	require.Nil(t, e)
 
 	// not JXL
 	md, err = ExtractMetadata(bytes.NewReader([]byte("\x89PNG\r\n\x1a\nxxxxxxxxxxxxxxx")))

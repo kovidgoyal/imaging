@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/gen2brain/jxl"
 	"github.com/kovidgoyal/imaging/streams"
 )
 
@@ -22,6 +23,39 @@ const initialHeaderSize = 4096
 // How much of the codestream to read from container boxes, which are read
 // in a single pass.
 const containerHeaderSize = 64 * 1024
+
+// Largest (decompressed) Exif data we accept.
+const maxExifSize = 64 * 1024 * 1024
+
+// decompressExif decompresses the payload of a brob box containing Exif
+// data. gen2brain/jxl contains a brotli decoder but does not export it, so
+// wrap the payload in a minimal container for jxl.RawExif. This avoids a
+// dependency on a separate brotli package.
+func decompressExif(compressed []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.Grow(len(containerSignature) + 20 + 12 + len(compressed) + 8)
+	buf.Write(containerSignature)
+	buf.Write([]byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'j', 'x', 'l', ' ', 0, 0, 0, 0, 'j', 'x', 'l', ' '})
+	var sz [4]byte
+	binary.BigEndian.PutUint32(sz[:], uint32(12+len(compressed)))
+	buf.Write(sz[:])
+	buf.WriteString("brobExif")
+	buf.Write(compressed)
+	// an empty codestream box as the container must have one
+	buf.Write([]byte{0, 0, 0, 8, 'j', 'x', 'l', 'c'})
+	return jxl.RawExif(&buf)
+}
+
+// The Exif box starts with the offset to the TIFF header
+func exifPayload(b []byte) []byte {
+	if len(b) >= 4 {
+		offset := uint64(binary.BigEndian.Uint32(b))
+		if offset < uint64(len(b)-4) {
+			return b[4+offset:]
+		}
+	}
+	return nil
+}
 
 type fileData struct {
 	header []byte // the first bytes of the codestream
@@ -129,23 +163,41 @@ func readContainer(r io.Reader) (ans fileData, err error) {
 			consumed += uint64(len(b))
 			ans.header = append(ans.header, b...)
 		case "Exif":
-			if ans.exif == nil {
-				if to_end || body_size > 64*1024*1024 {
-					return ans, fmt.Errorf("JPEG XL Exif box too large")
-				}
+			if ans.exif == nil && (to_end || body_size <= maxExifSize) {
 				var b []byte
-				if b, err = read(body_size); err != nil {
+				if b, err = read(maxExifSize); err != nil {
 					return
 				}
-				consumed = body_size
-				// First four bytes are the offset to the TIFF header
-				if len(b) >= 4 {
-					offset := uint64(binary.BigEndian.Uint32(b))
-					if offset < uint64(len(b)-4) {
-						ans.exif = b[4+offset:]
-					}
+				consumed = uint64(len(b))
+				ans.exif = exifPayload(b)
+			}
+		case "brob":
+			// A brotli compressed box, the first four bytes are the type of
+			// the compressed box
+			if ans.exif != nil || (!to_end && body_size < 4) {
+				break
+			}
+			var typ []byte
+			if typ, err = read(4); err != nil {
+				return
+			}
+			consumed = uint64(len(typ))
+			if string(typ) != "Exif" {
+				break
+			}
+			n := uint64(maxExifSize)
+			if !to_end {
+				if n = body_size - consumed; n > maxExifSize {
+					break
 				}
 			}
+			var b []byte
+			if b, err = read(n); err != nil {
+				return
+			}
+			consumed += uint64(len(b))
+			// Ignore corrupt compressed Exif data, like a missing Exif box
+			ans.exif, _ = decompressExif(b)
 		}
 		if to_end {
 			return
