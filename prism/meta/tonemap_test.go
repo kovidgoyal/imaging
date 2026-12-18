@@ -35,7 +35,8 @@ func TestToneMapping(t *testing.T) {
 	prev := -1.
 	for nits := 0.; nits <= 10000; nits += 25 {
 		v := gray(nits)
-		require.GreaterOrEqual(t, v, prev, "nits: %v", nits)
+		// allow for tiny interpolation errors from the lookup table
+		require.GreaterOrEqual(t, v, prev-1e-6, "nits: %v", nits)
 		prev = v
 	}
 	require.InDelta(t, 0, gray(0), 1e-9)

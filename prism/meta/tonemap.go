@@ -57,6 +57,7 @@ type rec2408ToneMapper struct {
 	sourcePeak, targetPeak                   float64
 	pqMin, pqRange, invPQRange, minLum, ks   float64
 	maxLum, invOneMinusKs, normalizer, invTP float64
+	fastMultiplier                           func(float64) float64
 }
 
 func newRec2408ToneMapper(sourceMin, sourcePeak, targetMin, targetPeak float64, lum [3]float64) *rec2408ToneMapper {
@@ -70,6 +71,13 @@ func newRec2408ToneMapper(sourceMin, sourcePeak, targetMin, targetPeak float64, 
 	t.invOneMinusKs = 1 / max(1e-6, 1-t.ks)
 	t.normalizer = sourcePeak / targetPeak
 	t.invTP = 1 / targetPeak
+	key := fmt.Sprint(sourceMin, sourcePeak, targetMin, targetPeak, lum)
+	t.fastMultiplier = luminanceCurve(key, func(l float64) float64 {
+		if l*t.sourcePeak <= minToneMapLuminance {
+			l = minToneMapLuminance / t.sourcePeak
+		}
+		return t.multiplier(l)
+	})
 	return t
 }
 
@@ -80,9 +88,14 @@ func (t *rec2408ToneMapper) p(b float64) float64 {
 	return (2*tb3-3*tb2+1)*t.ks + (tb3-2*tb2+tb)*(1-t.ks) + (-2*tb3+3*tb2)*t.maxLum
 }
 
-// Input is linear light with 1 == sourcePeak, output has 1 == targetPeak
-func (t *rec2408ToneMapper) toneMap(r, g, b float64) (float64, float64, float64) {
-	luminance := t.sourcePeak * (t.lum[0]*r + t.lum[1]*g + t.lum[2]*b)
+const minToneMapLuminance = 1e-6 // in nits
+
+// multiplier returns the factor by which to multiply linear RGB (with 1 ==
+// sourcePeak) to tone map it to linear RGB with 1 == targetPeak, as a
+// function of the luminance of the input, normalized so that 1 ==
+// sourcePeak. Must not be called with luminance <= minToneMapLuminance nits.
+func (t *rec2408ToneMapper) multiplier(normalizedLuminance float64) float64 {
+	luminance := t.sourcePeak * normalizedLuminance
 	npq := min(1, (pqEncode(luminance)-t.pqMin)*t.invPQRange)
 	e2 := npq
 	if npq >= t.ks {
@@ -93,12 +106,26 @@ func (t *rec2408ToneMapper) toneMap(r, g, b float64) (float64, float64, float64)
 	e3 := t.minLum*ome*ome + e2
 	e4 := e3*t.pqRange + t.pqMin
 	newLuminance := max(0, min(pqDecode(e4), t.targetPeak))
-	const minLuminance = 1e-6
-	if luminance <= minLuminance {
-		c := newLuminance * t.invTP
+	return newLuminance / luminance * t.normalizer
+}
+
+// cap is the output for inputs with luminance <= minToneMapLuminance nits
+func (t *rec2408ToneMapper) cap(normalizedLuminance float64) float64 {
+	luminance := t.sourcePeak * normalizedLuminance
+	e := min(1, (pqEncode(luminance)-t.pqMin)*t.invPQRange)
+	ome := (1 - e) * (1 - e)
+	e = t.minLum*ome*ome + e
+	return max(0, min(pqDecode(e*t.pqRange+t.pqMin), t.targetPeak)) * t.invTP
+}
+
+// Input is linear light with 1 == sourcePeak, output has 1 == targetPeak
+func (t *rec2408ToneMapper) toneMap(r, g, b float64) (float64, float64, float64) {
+	l := t.lum[0]*r + t.lum[1]*g + t.lum[2]*b
+	if l*t.sourcePeak <= minToneMapLuminance {
+		c := t.cap(l)
 		return c, c, c
 	}
-	m := newLuminance / luminance * t.normalizer
+	m := t.fastMultiplier(l)
 	return r * m, g * m, b * m
 }
 

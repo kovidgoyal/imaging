@@ -179,7 +179,11 @@ func synthesizeICC(gray bool, p meta.Primaries, trc curve, intent RenderingInten
 	if gray {
 		tags = append(tags, iccTag{"kTRC", t})
 	} else {
-		m := mul(chad, p.CalculateRGBtoXYZMatrix())
+		rgb_to_xyz, err := p.RGBToXYZ()
+		if err != nil {
+			return nil, err
+		}
+		m := mul(chad, rgb_to_xyz)
 		tags = append(tags,
 			iccTag{"rXYZ", xyzTag([3]float64{m[0][0], m[1][0], m[2][0]})},
 			iccTag{"gXYZ", xyzTag([3]float64{m[0][1], m[1][1], m[2][1]})},
