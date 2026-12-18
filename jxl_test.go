@@ -49,7 +49,15 @@ func TestJXL(t *testing.T) {
 	// djxl --bits_per_sample=16 and converted to 8-bit sRGB with lcms.
 	ref, err := OpenAll(path("xyb-icc-lossy.ref.png"), Backends(GO_IMAGE))
 	require.NoError(t, err)
-	compare_images(t, open("xyb-icc-lossy.jxl"), ref, 0.6)
+	// these are decoded at 16 bits to avoid quantizing linear light to 8 bits
+	type_of("xyb-icc-lossy.jxl", &image.NRGBA64{}, ColorSpace(NO_CHANGE_OF_COLORSPACE))
+	compare_images(t, open("xyb-icc-lossy.jxl"), ref, 0.3)
+
+	// gray HDR images are converted the same way as RGB ones, apart from
+	// rounding differences when storing the results
+	for _, tf := range []string{"pq", "hlg"} {
+		compare_images(t, open("gray-"+tf+".jxl"), open("grayasrgb-"+tf+".jxl"), 0.3)
+	}
 
 	img = open("animated.jxl")
 	require.Equal(t, 3, len(img.Frames))
@@ -63,6 +71,13 @@ func TestJXL(t *testing.T) {
 	require.Equal(t, image.Rect(0, 0, 50, 70), img.Bounds())
 	ref, err = OpenAll(filepath.Join("testdata", "orientation_6.jpg"), Backends(GO_IMAGE))
 	require.NoError(t, err)
+	compare_images(t, img, ref, 2)
+	// with auto-orientation disabled the codestream orientation is undone
+	img = open("orientation6-exif.jxl", AutoOrientation(false))
+	require.Equal(t, image.Rect(0, 0, 70, 50), img.Bounds())
+	ref, err = OpenAll(filepath.Join("testdata", "orientation_6.jpg"), Backends(GO_IMAGE), AutoOrientation(false))
+	require.NoError(t, err)
+	require.Equal(t, image.Rect(0, 0, 70, 50), ref.Bounds())
 	compare_images(t, img, ref, 2)
 
 	if !magick.HasMagick() {
@@ -92,6 +107,7 @@ func TestJXL(t *testing.T) {
 		"p3-lossy.jxl": 1, "prophoto-lossy.jxl": 1, "adobergb-lossless-icc.jxl": 0.6,
 		"lossless-displayp3.jxl": 0.6, "lossless-adobe98.jxl": 0.6, "lossless-prophoto.jxl": 0.6,
 		"lossless-rgb-d65-srg-rel-709.jxl": 0.6, "lossless-rgb-dci-dci-rel-dci.jxl": 0.6,
+		"lossless-rgb-dci-dci-rel-srg.jxl": 0.6,
 		"lossless-rgb-d65-202-rel-peq.jxl": 2.5, "lossless-rgb-d65-202-rel-hlg.jxl": 1.5,
 	} {
 		t.Run(name, func(t *testing.T) {

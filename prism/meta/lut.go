@@ -124,13 +124,11 @@ func outputCurve(key string, f func(float64) float64) func(float64) float64 {
 			}
 		}
 		return func(x float64) float64 {
-			switch {
-			case x <= 0:
-				return 0
-			case x >= 1:
-				return 1
+			if x > 0 && x < 1 {
+				return t.at(x)
 			}
-			return t.at(x)
+			// This also handles NaN which is passed to exact()
+			return exact(x)
 		}
 	})
 }

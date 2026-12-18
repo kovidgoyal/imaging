@@ -102,15 +102,15 @@ func (c *ColorEncoding) primariesXY() ([3]meta.XY, bool) {
 }
 
 // The CICP color primaries code point corresponding to this color encoding
-// or zero if there is none.
+// or zero if there is none. Only D65 white points are mapped as CICP color
+// conversion does not perform chromatic adaptation, color encodings with
+// other white points are converted via a synthesized ICC profile instead.
 func (c *ColorEncoding) cicpPrimaries() uint8 {
 	switch {
 	case c.Primaries == PrimariesSRGB && c.WhitePoint == WhitePointD65:
 		return 1
 	case c.Primaries == PrimariesBT2100 && c.WhitePoint == WhitePointD65:
 		return 9
-	case c.Primaries == PrimariesP3 && c.WhitePoint == WhitePointDCI:
-		return 11
 	case c.Primaries == PrimariesP3 && c.WhitePoint == WhitePointD65:
 		return 12
 	}
@@ -194,8 +194,16 @@ func SetColorMetadata(h *Header, md *meta.Data) {
 			md.CICP = meta.CodingIndependentCodePoints{ColorPrimaries: p, TransferCharacteristics: t, MatrixCoefficients: 0, VideoFullRange: 1, IsSet: true}
 			return
 		}
-	} else if !c.HaveGamma && c.Transfer == TransferSRGB && c.WhitePoint == WhitePointD65 {
-		return // sRGB gray
+	} else if !c.HaveGamma && c.WhitePoint == WhitePointD65 {
+		switch c.Transfer {
+		case TransferSRGB:
+			return // sRGB gray
+		case TransferPQ, TransferHLG:
+			// HDR transfer functions cannot be represented by a parametric
+			// ICC curve, use CICP, the primaries are irrelevant for gray
+			md.CICP = meta.CodingIndependentCodePoints{ColorPrimaries: 1, TransferCharacteristics: uint8(c.Transfer), MatrixCoefficients: 0, VideoFullRange: 1, IsSet: true}
+			return
+		}
 	}
 	trc, ok := c.curve()
 	if !ok {

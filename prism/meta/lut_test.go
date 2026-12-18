@@ -48,3 +48,12 @@ func TestLookupTables(t *testing.T) {
 		require.LessOrEqual(t, maxerr*65535, 0.5, "%s", p.src)
 	}
 }
+
+func TestLookupTablesNaN(t *testing.T) {
+	f := outputCurve("13", transfer_functions[13].OETF)
+	require.True(t, math.IsNaN(f(math.NaN())))
+	require.Equal(t, 0., f(-1))
+	require.Equal(t, 1., f(2))
+	g := inputCurve("13", transfer_functions[13].EOTF)
+	require.True(t, math.IsNaN(g(math.NaN())))
+}

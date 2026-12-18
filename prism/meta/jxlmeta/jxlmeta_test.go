@@ -2,6 +2,8 @@ package jxlmeta
 
 import (
 	"bytes"
+	"encoding/binary"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -139,4 +141,46 @@ func TestJXLBitReader(t *testing.T) {
 	for u, s := range map[uint32]int32{0: 0, 1: -1, 2: 1, 3: -2, 4: 2} {
 		require.Equal(t, s, unpackSigned(u))
 	}
+}
+
+func box(typ string, body []byte) []byte {
+	ans := binary.BigEndian.AppendUint32(nil, uint32(8+len(body)))
+	ans = append(ans, typ...)
+	return append(ans, body...)
+}
+
+type nonSeekable struct{ io.Reader }
+
+func TestJXLContainerChunks(t *testing.T) {
+	cs, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "jxl", "srgb-lossless.jxl"))
+	require.NoError(t, err)
+	require.Equal(t, codestreamSignature, cs[:2])
+	exif_src, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "jxl", "orientation6-exif.jxl"))
+	require.NoError(t, err)
+	exif_box := exif_src[bytes.Index(exif_src, []byte("Exif"))-4:]
+	exif_box = exif_box[:binary.BigEndian.Uint32(exif_box)]
+
+	data := append([]byte{}, containerSignature...)
+	data = append(data, box("ftyp", []byte("jxl \x00\x00\x00\x00jxl "))...)
+	// split the codestream into tiny chunks so the header spans many boxes
+	const chunk = 3
+	for i := 0; i*chunk < len(cs); i++ {
+		end := min((i+1)*chunk, len(cs))
+		idx := uint32(i)
+		if end == len(cs) {
+			idx |= 0x80000000
+		}
+		data = append(data, box("jxlp", append(binary.BigEndian.AppendUint32(nil, idx), cs[i*chunk:end]...))...)
+	}
+	data = append(data, exif_box...)
+
+	h, md, err := ExtractHeaderAndMetadata(bytes.NewReader(data))
+	require.NoError(t, err)
+	require.Equal(t, uint32(120), h.CodedWidth)
+	require.NotNil(t, md.ExifData(), "trailing Exif box should be found in seekable streams")
+
+	h, md, err = ExtractHeaderAndMetadata(nonSeekable{bytes.NewReader(data)})
+	require.NoError(t, err)
+	require.Equal(t, uint32(120), h.CodedWidth)
+	require.Nil(t, md.ExifData(), "non-seekable streams should stop reading after the codestream")
 }

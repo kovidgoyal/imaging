@@ -389,12 +389,16 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 			}
 			ans.populate_from_webp(wp)
 		case JXL:
-			if err := ans.populate_from_jxl(r); err != nil {
+			if err := ans.populate_from_jxl(r, cfg); err != nil {
 				return nil, err
 			}
 		}
 		ans.Metadata.NumFrames = len(ans.Frames)
 		ans.Metadata.NumPlays = int(ans.LoopCount)
+	} else if md.Format == JXL {
+		if err = ans.populate_from_jxl(r, cfg); err != nil {
+			return nil, err
+		}
 	} else {
 		var img image.Image
 		switch md.Format {
@@ -402,8 +406,6 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 			img, err = myjpeg.Decode(r)
 		case PNG:
 			img, err = apng.Decode(r)
-		case JXL:
-			img, err = decode_jxl(r, md)
 		default:
 			img, _, err = image.Decode(r)
 		}

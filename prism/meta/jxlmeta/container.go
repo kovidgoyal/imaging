@@ -20,10 +20,6 @@ var containerSignature = []byte{0, 0, 0, 0xc, 'J', 'X', 'L', ' ', 0xd, 0xa, 0x87
 const maxHeaderSize = 1 << 20
 const initialHeaderSize = 4096
 
-// How much of the codestream to read from container boxes, which are read
-// in a single pass.
-const containerHeaderSize = 64 * 1024
-
 // Largest (decompressed) Exif data we accept.
 const maxExifSize = 64 * 1024 * 1024
 
@@ -58,7 +54,8 @@ func exifPayload(b []byte) []byte {
 }
 
 type fileData struct {
-	header []byte // the first bytes of the codestream
+	header []byte  // the first bytes of the codestream
+	parsed *Header // the parsed codestream header
 	exif   []byte
 }
 
@@ -93,7 +90,8 @@ func readBareCodestream(r io.Reader) (h *Header, err error) {
 // of the codestream and the Exif box, if any.
 func readContainer(r io.Reader) (ans fileData, err error) {
 	var hdr [16]byte
-	seen_ftyp, seen_last_jxlp := false, false
+	seen_ftyp, codestream_complete := false, false
+	_, seekable := r.(io.Seeker)
 	for {
 		if _, err = io.ReadFull(r, hdr[:8]); err != nil {
 			if err == io.EOF && seen_ftyp {
@@ -136,7 +134,7 @@ func readContainer(r io.Reader) (ans fileData, err error) {
 		case "ftyp":
 			seen_ftyp = true
 		case "jxlc", "jxlp":
-			if seen_last_jxlp || len(ans.header) >= containerHeaderSize {
+			if codestream_complete {
 				break
 			}
 			if box_type == "jxlp" {
@@ -148,20 +146,41 @@ func readContainer(r io.Reader) (ans fileData, err error) {
 				if len(idx) < 4 {
 					return ans, errInvalid
 				}
-				seen_last_jxlp = idx[0]&0x80 != 0
+				codestream_complete = idx[0]&0x80 != 0
 			} else {
-				seen_last_jxlp = true
+				codestream_complete = true
 			}
-			want := uint64(containerHeaderSize - len(ans.header))
-			if !to_end {
-				want = min(want, body_size-consumed)
+			if ans.parsed != nil {
+				break
 			}
-			var b []byte
-			if b, err = readUpTo(r, int(want)); err != nil {
-				return
+			// Read the codestream in increasing chunks till the header can
+			// be parsed
+			for chunk := initialHeaderSize; len(ans.header) < maxHeaderSize; chunk *= 4 {
+				want := uint64(min(chunk, maxHeaderSize-len(ans.header)))
+				if !to_end {
+					want = min(want, body_size-consumed)
+				}
+				if want == 0 {
+					break
+				}
+				var b []byte
+				if b, err = readUpTo(r, int(want)); err != nil {
+					return
+				}
+				consumed += uint64(len(b))
+				ans.header = append(ans.header, b...)
+				h, perr := ParseHeader(ans.header)
+				if perr == nil {
+					ans.parsed = h
+					break
+				}
+				if !errors.Is(perr, io.ErrUnexpectedEOF) {
+					return ans, perr
+				}
+				if uint64(len(b)) < want {
+					break // EOF
+				}
 			}
-			consumed += uint64(len(b))
-			ans.header = append(ans.header, b...)
 		case "Exif":
 			if ans.exif == nil && (to_end || body_size <= maxExifSize) {
 				var b []byte
@@ -202,6 +221,13 @@ func readContainer(r io.Reader) (ans fileData, err error) {
 		if to_end {
 			return
 		}
+		// For non-seekable streams, which are buffered in memory by the
+		// caller, stop once there is nothing more of interest, as reading
+		// the rest of the file would buffer all of it. Exif boxes after the
+		// end of the codestream are missed in this case.
+		if !seekable && ans.parsed != nil && (ans.exif != nil || codestream_complete) {
+			return
+		}
 		if consumed < body_size {
 			if err = streams.Skip(r, int64(body_size-consumed)); err != nil {
 				return
@@ -239,9 +265,12 @@ func readFile(r io.Reader) (h *Header, exif []byte, is_jxl bool, err error) {
 	if err != nil {
 		return
 	}
-	if len(fd.header) == 0 {
-		return nil, nil, true, fmt.Errorf("JPEG XL container has no codestream")
+	if fd.parsed == nil {
+		if len(fd.header) == 0 {
+			return nil, nil, true, fmt.Errorf("JPEG XL container has no codestream")
+		}
+		_, err = ParseHeader(fd.header)
+		return nil, nil, true, err
 	}
-	h, err = ParseHeader(fd.header)
-	return h, fd.exif, true, err
+	return fd.parsed, fd.exif, true, nil
 }
