@@ -81,10 +81,16 @@ func (src CodingIndependentCodePoints) PipelineTo(dest CodingIndependentCodePoin
 		from_linear = nil
 	}
 	ans := &icc.Pipeline{}
-	ans.Append(to_linear, &linear_to_xyz, &xyz_to_linear, from_linear)
+	ans.Append(to_linear)
+	if is_hdr(src.TransferCharacteristics) && !is_hdr(dest.TransferCharacteristics) {
+		ans.Append(newHDRToSDR(int(src.TransferCharacteristics), linear_to_xyz))
+	}
+	ans.Append(&linear_to_xyz, &xyz_to_linear, from_linear)
 	ans.Finalize(true)
 	return ans
 }
+
+func is_hdr(transfer uint8) bool { return transfer == 16 || transfer == 18 }
 
 func (c CodingIndependentCodePoints) PipelineToSRGB() *icc.Pipeline {
 	return c.PipelineTo(SRGB)
