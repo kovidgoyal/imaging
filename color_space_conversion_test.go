@@ -61,7 +61,7 @@ func image_compare(t *testing.T, a, b image.Image, ct icc.ChannelTransformer, al
 	case *image.NRGBA64, *image.RGBA64:
 		maxval = math.MaxUint16
 	}
-	cvt := func(x float64) uint { return uint(x * maxval) }
+	cvt := func(x float64) uint { return uint(max(0, min(x, 1))*maxval + 0.5) }
 	f := func(x uint16) float64 { return float64(x) / math.MaxUint16 }
 	max_diff := struct {
 		d                      uint

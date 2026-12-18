@@ -51,12 +51,12 @@ func TestJXL(t *testing.T) {
 	require.NoError(t, err)
 	// these are decoded at 16 bits to avoid quantizing linear light to 8 bits
 	type_of("xyb-icc-lossy.jxl", &image.NRGBA64{}, ColorSpace(NO_CHANGE_OF_COLORSPACE))
-	compare_images(t, open("xyb-icc-lossy.jxl"), ref, 0.3)
+	compare_images(t, open("xyb-icc-lossy.jxl"), ref, 0.25)
 
 	// gray HDR images are converted the same way as RGB ones, apart from
 	// rounding differences when storing the results
 	for _, tf := range []string{"pq", "hlg"} {
-		compare_images(t, open("gray-"+tf+".jxl"), open("grayasrgb-"+tf+".jxl"), 0.3)
+		compare_images(t, open("gray-"+tf+".jxl"), open("grayasrgb-"+tf+".jxl"), 0.25)
 	}
 
 	img = open("animated.jxl")
@@ -71,14 +71,14 @@ func TestJXL(t *testing.T) {
 	require.Equal(t, image.Rect(0, 0, 50, 70), img.Bounds())
 	ref, err = OpenAll(filepath.Join("testdata", "orientation_6.jpg"), Backends(GO_IMAGE))
 	require.NoError(t, err)
-	compare_images(t, img, ref, 2)
+	compare_images(t, img, ref, 0.2)
 	// with auto-orientation disabled the codestream orientation is undone
 	img = open("orientation6-exif.jxl", AutoOrientation(false))
 	require.Equal(t, image.Rect(0, 0, 70, 50), img.Bounds())
 	ref, err = OpenAll(filepath.Join("testdata", "orientation_6.jpg"), Backends(GO_IMAGE), AutoOrientation(false))
 	require.NoError(t, err)
 	require.Equal(t, image.Rect(0, 0, 70, 50), ref.Bounds())
-	compare_images(t, img, ref, 2)
+	compare_images(t, img, ref, 0.2)
 
 	if !magick.HasMagick() {
 		t.Log("ImageMagick not available, skipping comparison tests")
@@ -93,22 +93,22 @@ func TestJXL(t *testing.T) {
 	for _, name := range []string{"grid-pq", "grid-hlg"} {
 		ref, err := OpenAll(path(name+".ref.png"), Backends(GO_IMAGE))
 		require.NoError(t, err)
-		compare_images(t, open(name+".jxl"), ref, 0.5)
+		compare_images(t, open(name+".jxl"), ref, 0.3)
 	}
 
 	// libjxl dithers 8-bit output, which accounts for ~0.5 RMS deltaE for
 	// lossy images. Converting 8-bit data from a non-sRGB color space adds
-	// another ~0.5 from quantization, the same as for PNG images with ICC
+	// up to ~0.3 from quantization, the same as for PNG images with ICC
 	// profiles.
 	for name, tolerance := range map[string]float64{
 		"srgb-lossless.jxl": 0.01, "alpha-lossless.jxl": 0.01, "16bit-lossless.jxl": 0.01, "gray-lossless.jxl": 0.01,
-		"animated.jxl": 0.01, "lossless-gra-d65-rel-g0-4545454.jxl": 0.1,
-		"srgb-lossy.jxl": 0.6, "alpha-lossy.jxl": 0.6, "orientation6-exif.jxl": 0.6, "gray-gamma18-lossy.jxl": 0.6,
-		"p3-lossy.jxl": 1, "prophoto-lossy.jxl": 1, "adobergb-lossless-icc.jxl": 0.6,
-		"lossless-displayp3.jxl": 0.6, "lossless-adobe98.jxl": 0.6, "lossless-prophoto.jxl": 0.6,
-		"lossless-rgb-d65-srg-rel-709.jxl": 0.6, "lossless-rgb-dci-dci-rel-dci.jxl": 0.6,
-		"lossless-rgb-dci-dci-rel-srg.jxl": 0.6,
-		"lossless-rgb-d65-202-rel-peq.jxl": 2.5, "lossless-rgb-d65-202-rel-hlg.jxl": 1.5,
+		"animated.jxl": 0.01, "lossless-gra-d65-rel-g0-4545454.jxl": 0.01,
+		"srgb-lossy.jxl": 0.55, "alpha-lossy.jxl": 0.5, "orientation6-exif.jxl": 0.35, "gray-gamma18-lossy.jxl": 0.25,
+		"p3-lossy.jxl": 0.7, "prophoto-lossy.jxl": 0.95, "adobergb-lossless-icc.jxl": 0.05,
+		"lossless-displayp3.jxl": 0.08, "lossless-adobe98.jxl": 0.08, "lossless-prophoto.jxl": 0.3,
+		"lossless-rgb-d65-srg-rel-709.jxl": 0.06, "lossless-rgb-dci-dci-rel-dci.jxl": 0.25,
+		"lossless-rgb-dci-dci-rel-srg.jxl": 0.1,
+		"lossless-rgb-d65-202-rel-peq.jxl": 2.3, "lossless-rgb-d65-202-rel-hlg.jxl": 1.3,
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := open(name)
