@@ -16,7 +16,15 @@ jobs:
         go-version-file: go.mod
 
     - name: Install dependencies
-      run: sudo apt-get update && sudo apt-get install -y liblcms2-dev imagemagick
+      # The ImageMagick packaged by Ubuntu is built without JPEG XL support, so
+      # use the Homebrew imagemagick-full build (keg-only, so add it to PATH)
+      run: |
+        sudo apt-get update && sudo apt-get install -y liblcms2-dev
+        brew=/home/linuxbrew/.linuxbrew/bin/brew
+        $brew install imagemagick-full
+        bin="$($brew --prefix imagemagick-full)/bin"
+        "$bin/magick" -list format | grep -E '^ *JXL\*? .* r'
+        echo "$bin" >> "$GITHUB_PATH"
 
     - name: Build
       run: go build -tags lcms2cgo -v ./...
@@ -35,7 +43,12 @@ jobs:
         go-version-file: go.mod
 
     - name: Install dependencies
-      run: brew install little-cms2 imagemagick
+      # imagemagick-full is needed for JPEG XL support, it is keg-only so add it to PATH
+      run: |
+        brew install little-cms2 imagemagick-full
+        bin="$(brew --prefix imagemagick-full)/bin"
+        "$bin/magick" -list format | grep -E '^ *JXL\*? .* r'
+        echo "$bin" >> "$GITHUB_PATH"
 
     - name: Build
       run: go build -tags lcms2cgo -v ./...

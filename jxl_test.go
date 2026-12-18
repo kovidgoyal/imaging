@@ -80,10 +80,6 @@ func TestJXL(t *testing.T) {
 	require.Equal(t, image.Rect(0, 0, 70, 50), ref.Bounds())
 	compare_images(t, img, ref, 0.2)
 
-	if !magick.HasMagick() {
-		t.Log("ImageMagick not available, skipping comparison tests")
-		return
-	}
 	// HDR images are tone mapped the same way as libjxl. The grid images
 	// have pixels exactly on the nodes of the 9x9x9 LUT in the ICC profiles
 	// libjxl generates for HDR, so they compare closely with the reference
@@ -96,6 +92,10 @@ func TestJXL(t *testing.T) {
 		compare_images(t, open(name+".jxl"), ref, 0.3)
 	}
 
+	if !magick.CanRead("JXL") {
+		t.Log("ImageMagick not available or built without JPEG XL support, skipping comparison tests")
+		return
+	}
 	// libjxl dithers 8-bit output, which accounts for ~0.5 RMS deltaE for
 	// lossy images. Converting 8-bit data from a non-sRGB color space adds
 	// up to ~0.3 from quantization, the same as for PNG images with ICC
