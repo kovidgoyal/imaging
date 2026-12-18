@@ -1,3 +1,5 @@
+github.com/gen2brain/jxl v0.2.3 h1:yh1SQhDizrmrkDKo0qM/U/kftHmVssUdO7Z8tnQnEE4=
+github.com/gen2brain/jxl v0.2.3/go.mod h1:8TXnWS8wDSmYunyyhUgl5LYPiBsrWIDD02OmgOMFtrE=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 github.com/kovidgoyal/go-parallel v1.1.1 h1:1OzpNjtrUkBPq3UaqrnvOoB2F9RttSt811uiUXyI7ok=

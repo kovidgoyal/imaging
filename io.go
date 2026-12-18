@@ -243,6 +243,12 @@ func fix_orientation(ans *Image, md *meta.Data, cfg *decodeConfig) error {
 	if md == nil || !cfg.autoOrientation {
 		return nil
 	}
+	if md.Format == JXL {
+		// The JPEG XL spec mandates that the EXIF orientation be ignored in
+		// favor of the orientation in the codestream, which the decoder
+		// applies.
+		return nil
+	}
 	exif_data, err := md.Exif()
 	if err != nil {
 		return err
@@ -382,6 +388,10 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 				return nil, err
 			}
 			ans.populate_from_webp(wp)
+		case JXL:
+			if err := ans.populate_from_jxl(r); err != nil {
+				return nil, err
+			}
 		}
 		ans.Metadata.NumFrames = len(ans.Frames)
 		ans.Metadata.NumPlays = int(ans.LoopCount)
@@ -392,6 +402,8 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 			img, err = myjpeg.Decode(r)
 		case PNG:
 			img, err = apng.Decode(r)
+		case JXL:
+			img, err = decode_jxl(r, md)
 		default:
 			img, _, err = image.Decode(r)
 		}
@@ -545,6 +557,7 @@ const (
 	PGM     = types.PGM
 	PPM     = types.PPM
 	PAM     = types.PAM
+	JXL     = types.JXL
 )
 
 // ErrUnsupportedFormat means the given image format is not supported.

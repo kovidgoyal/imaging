@@ -3,6 +3,7 @@ module github.com/kovidgoyal/imaging
 go 1.26.0
 
 require (
+	github.com/gen2brain/jxl v0.2.3
 	github.com/google/go-cmp v0.7.0
 	github.com/kovidgoyal/go-parallel v1.1.1
 	github.com/kovidgoyal/go-shm v1.0.0
