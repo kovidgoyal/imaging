@@ -14,3 +14,5 @@ require (
 )
 
 require go.yaml.in/yaml/v3 v3.0.5 // indirect
+
+replace github.com/gen2brain/jxl => github.com/kovidgoyal/jxl v0.0.0-20261221080528-72858b950816

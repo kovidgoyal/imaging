@@ -8,13 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gen2brain/jxl"
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/types"
 	"github.com/rwcarlsen/goexif/exif"
 	"github.com/stretchr/testify/require"
 )
 
-func load(t *testing.T, name string) (*Header, *meta.Data) {
+func load(t *testing.T, name string) (*jxl.Header, *meta.Data) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "jxl", name))
 	require.NoError(t, err)
 	h, md, err := ExtractHeaderAndMetadata(bytes.NewReader(data))
@@ -30,7 +31,7 @@ func TestJXLHeaders(t *testing.T) {
 	require.Equal(t, uint32(160), md.PixelHeight)
 	require.Equal(t, uint32(8), md.BitsPerComponent)
 	require.True(t, h.XYBEncoded)
-	require.False(t, h.HasAlpha())
+	require.False(t, h.HasAlpha)
 	require.False(t, md.HasFrames)
 	require.Equal(t, meta.SRGB, md.CICP)
 	require.True(t, md.IsSRGB())
@@ -44,49 +45,62 @@ func TestJXLHeaders(t *testing.T) {
 	require.Equal(t, uint32(16), md.BitsPerComponent)
 
 	h, _ = load(t, "alpha-lossless.jxl")
-	require.True(t, h.HasAlpha())
-	require.False(t, h.AlphaChannel().AlphaAssociated)
+	require.True(t, h.HasAlpha)
+	require.False(t, h.AlphaPremultiplied)
 	h, _ = load(t, "alpha-lossy.jxl")
-	require.True(t, h.HasAlpha())
+	require.True(t, h.HasAlpha)
 
 	h, md = load(t, "p3-lossy.jxl")
 	require.Equal(t, meta.DISPLAY_P3, md.CICP)
-	require.Equal(t, IntentPerceptual, h.Color.RenderingIntent)
+	require.Equal(t, jxl.IntentPerceptual, h.Color.RenderingIntent)
 
 	h, md = load(t, "prophoto-lossy.jxl")
 	require.False(t, md.CICP.IsSet)
 	require.True(t, h.Color.HaveGamma)
 	require.InDelta(t, 0.555315, h.Color.Gamma, 1e-6)
-	require.Equal(t, PrimariesCustom, h.Color.Primaries)
-	require.Equal(t, WhitePointCustom, h.Color.WhitePoint)
-	require.InDelta(t, 0.345705, h.Color.WhiteXY.X, 1e-6)
-	require.InDelta(t, 0.000106, h.Color.PrimariesXY[2].Y, 1e-6)
+	require.Equal(t, jxl.PrimariesCustom, h.Color.Primaries)
+	require.Equal(t, jxl.WhiteCustom, h.Color.WhitePoint)
+	require.InDelta(t, 0.345705, h.Color.WhiteXY[0], 1e-6)
+	require.InDelta(t, 0.000106, h.Color.PrimariesXY[2][1], 1e-6)
 	p, err := md.ICCProfile()
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	require.False(t, p.IsSRGB())
 
+	// the ICC profile embedded in the codestream is available without
+	// decoding the image
 	h, md = load(t, "adobergb-lossless-icc.jxl")
 	require.True(t, h.Color.WantICC)
-	_, err = md.ICCProfile()
-	require.ErrorIs(t, err, ErrICCNotExtracted)
+	p, err = md.ICCProfile()
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	require.False(t, p.IsSRGB())
+
+	// XYB encoded images with an ICC profile report the original profile
+	h, md = load(t, "xyb-icc-lossy.jxl")
+	require.True(t, h.XYBEncoded)
+	require.True(t, h.Color.WantICC)
+	require.False(t, md.CICP.IsSet)
+	p, err = md.ICCProfile()
+	require.NoError(t, err)
+	require.NotNil(t, p)
 
 	h, md = load(t, "gray-lossless.jxl")
-	require.True(t, h.IsGray())
+	require.Equal(t, jxl.ColorSpaceGray, h.Color.Space)
 	require.True(t, md.IsSRGB())
 	h, md = load(t, "gray-gamma18-lossy.jxl")
-	require.True(t, h.IsGray())
+	require.Equal(t, jxl.ColorSpaceGray, h.Color.Space)
 	p, err = md.ICCProfile()
 	require.NoError(t, err)
 	require.NotNil(t, p)
 
 	h, md = load(t, "animated.jxl")
 	require.True(t, md.HasFrames)
-	require.Equal(t, uint32(0), h.Animation.NumLoops)
+	require.Equal(t, 0, h.Loops)
 
 	h, md = load(t, "orientation6-exif.jxl")
-	require.Equal(t, Orientation(6), h.Orientation)
-	require.Equal(t, uint32(70), h.CodedWidth)
+	require.Equal(t, 6, h.Orientation)
+	require.Equal(t, 50, h.Width)
 	require.Equal(t, uint32(50), md.PixelWidth)
 	require.Equal(t, uint32(70), md.PixelHeight)
 	e, err := md.Exif()
@@ -130,19 +144,6 @@ func TestJXLHeaders(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestJXLBitReader(t *testing.T) {
-	r := bitReader{data: []byte{0b10110100, 0xff}}
-	require.Equal(t, uint64(0), r.bits(2))
-	require.Equal(t, uint64(0b1101), r.bits(4))
-	require.Equal(t, uint64(0b1110), r.bits(4))
-	require.NoError(t, r.err)
-	r.bits(7)
-	require.Error(t, r.err)
-	for u, s := range map[uint32]int32{0: 0, 1: -1, 2: 1, 3: -2, 4: 2} {
-		require.Equal(t, s, unpackSigned(u))
-	}
-}
-
 func box(typ string, body []byte) []byte {
 	ans := binary.BigEndian.AppendUint32(nil, uint32(8+len(body)))
 	ans = append(ans, typ...)
@@ -176,11 +177,11 @@ func TestJXLContainerChunks(t *testing.T) {
 
 	h, md, err := ExtractHeaderAndMetadata(bytes.NewReader(data))
 	require.NoError(t, err)
-	require.Equal(t, uint32(120), h.CodedWidth)
+	require.Equal(t, 120, h.Width)
 	require.NotNil(t, md.ExifData(), "trailing Exif box should be found in seekable streams")
 
 	h, md, err = ExtractHeaderAndMetadata(nonSeekable{bytes.NewReader(data)})
 	require.NoError(t, err)
-	require.Equal(t, uint32(120), h.CodedWidth)
+	require.Equal(t, 120, h.Width)
 	require.Nil(t, md.ExifData(), "non-seekable streams should stop reading after the codestream")
 }
