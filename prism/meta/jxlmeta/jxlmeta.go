@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/gen2brain/jxl"
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/streams"
 	"github.com/kovidgoyal/imaging/types"
+	"github.com/kovidgoyal/jxl"
 )
 
 var _ = fmt.Print

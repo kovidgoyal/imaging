@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io"
 
-	"github.com/gen2brain/jxl"
 	"github.com/kovidgoyal/imaging/streams"
+	"github.com/kovidgoyal/jxl"
 )
 
 var codestreamSignature = []byte{0xff, 0x0a}

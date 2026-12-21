@@ -5,9 +5,9 @@ import (
 	"math"
 	"unicode/utf16"
 
-	"github.com/gen2brain/jxl"
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/prism/meta/icc"
+	"github.com/kovidgoyal/jxl"
 )
 
 // ICC PCS illuminant (D50) as specified in ICC.1

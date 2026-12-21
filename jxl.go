@@ -7,9 +7,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/gen2brain/jxl"
 	"github.com/kovidgoyal/imaging/nrgb"
 	"github.com/kovidgoyal/imaging/prism/meta/jxlmeta"
+	"github.com/kovidgoyal/jxl"
 )
 
 var _ = fmt.Print
