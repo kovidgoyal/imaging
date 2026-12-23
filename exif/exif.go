@@ -1,11 +1,11 @@
 // Package exif reads a small set of EXIF fields: the orientation of the image
-// and basic details about how a photograph was taken.
+// basic details about how a photograph was taken and where it was taken.
 //
 // It is derived from github.com/rwcarlsen/goexif, Copyright (c) 2012, Robert
 // Carlsen & Contributors, see the LICENSE file in this directory.
 //
-// The input is untrusted, so at most two directories are read: the first one
-// (IFD0) and the Exif sub-directory it points to. No other offsets to
+// The input is untrusted, so at most three directories are read: the first one
+// (IFD0) and the Exif and GPS sub-directories it points to. No other offsets to
 // directories are followed, which means that directories pointing at each other
 // cannot cause a loop. Values longer than a few KB are ignored.
 //
@@ -18,6 +18,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,6 +41,15 @@ const (
 	FNumber            FieldName = "FNumber"            // rational
 	ISOSpeedRatings    FieldName = "ISOSpeedRatings"    // integer
 	FocalLength        FieldName = "FocalLength"        // rational, in millimeters
+
+	GPSLatitudeRef  FieldName = "GPSLatitudeRef"  // string, N or S
+	GPSLatitude     FieldName = "GPSLatitude"     // rationals: degrees, minutes, seconds
+	GPSLongitudeRef FieldName = "GPSLongitudeRef" // string, E or W
+	GPSLongitude    FieldName = "GPSLongitude"    // rationals: degrees, minutes, seconds
+	GPSAltitudeRef  FieldName = "GPSAltitudeRef"  // integer, 1 if below sea level
+	GPSAltitude     FieldName = "GPSAltitude"     // rational, in meters
+	GPSTimeStamp    FieldName = "GPSTimeStamp"    // rationals: hours, minutes, seconds in UTC
+	GPSDateStamp    FieldName = "GPSDateStamp"    // string, date in UTC
 )
 
 // The fields that are loaded from each directory, all others are ignored
@@ -54,8 +65,16 @@ var exif_fields = map[uint16]FieldName{
 	0x920a: FocalLength, 0xa434: LensModel,
 }
 
-// The tag in IFD0 that points to the Exif sub-directory
-const exif_pointer = 0x8769
+var gps_fields = map[uint16]FieldName{
+	0x01: GPSLatitudeRef, 0x02: GPSLatitude, 0x03: GPSLongitudeRef, 0x04: GPSLongitude,
+	0x05: GPSAltitudeRef, 0x06: GPSAltitude, 0x07: GPSTimeStamp, 0x1d: GPSDateStamp,
+}
+
+// The tags in IFD0 that point to the sub-directories
+const (
+	exif_pointer = 0x8769
+	gps_pointer  = 0x8825
+)
 
 // Larger values are ignored
 const max_value_size = 4096
@@ -194,6 +213,119 @@ func (x *Exif) DateTime() (time.Time, error) {
 	return time.ParseInLocation(layout, val, time.Local)
 }
 
+// parse_degrees parses coordinates stored as a string, as some phones do:
+// "52,50,34.01180" or, with a comma as the decimal mark, "52,00,50,00,34,01".
+func parse_degrees(s string) (float64, error) {
+	parts := strings.FieldsFunc(s, func(c rune) bool { return c == ',' || c == ';' })
+	if len(parts) == 6 {
+		parts = []string{parts[0] + "." + parts[1], parts[2] + "." + parts[3], parts[4] + "." + parts[5]}
+	}
+	if len(parts) != 3 {
+		return 0, fmt.Errorf("exif: unknown coordinate format: %q", s)
+	}
+	ans, scale := 0.0, 1.0
+	for _, p := range parts {
+		v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
+		if err != nil {
+			return 0, fmt.Errorf("exif: unknown coordinate format: %q", s)
+		}
+		// the sign is specified by the reference field
+		ans += math.Abs(v) / scale
+		scale *= 60
+	}
+	return ans, nil
+}
+
+func (t *Tag) float(i int) (float64, error) {
+	num, den, err := t.Rat2(i)
+	if err != nil {
+		return 0, err
+	}
+	if den == 0 {
+		return 0, errors.New("exif: rational with zero denominator")
+	}
+	return float64(num) / float64(den), nil
+}
+
+func (t *Tag) degrees() (ans float64, err error) {
+	if t.typ == dtASCII {
+		s, err := t.StringVal()
+		if err != nil {
+			return 0, err
+		}
+		return parse_degrees(s)
+	}
+	// degrees, optionally followed by minutes and seconds
+	scale := 1.0
+	for i := range max(1, min(len(t.val)/8, 3)) {
+		v, err := t.float(i)
+		if err != nil {
+			return 0, err
+		}
+		ans += v / scale
+		scale *= 60
+	}
+	return ans, nil
+}
+
+func (x *Exif) coordinate(name, ref_name FieldName, positive, negative string, limit float64) (float64, error) {
+	t, err := x.Get(name)
+	if err != nil {
+		return 0, err
+	}
+	ref, err := x.string_field(ref_name)
+	if err != nil {
+		return 0, err
+	}
+	ans, err := t.degrees()
+	if err != nil {
+		return 0, err
+	}
+	// written this way so that NaN is rejected
+	if !(ans >= 0 && ans <= limit) {
+		return 0, fmt.Errorf("exif: %s is out of range", name)
+	}
+	switch ref {
+	case positive:
+		return ans, nil
+	case negative:
+		return -ans, nil
+	}
+	return 0, fmt.Errorf("exif: invalid %s: %q", ref_name, ref)
+}
+
+// LatLong returns the position at which the photo was taken, in degrees.
+// Positive values are north of the equator and east of the prime meridian.
+func (x *Exif) LatLong() (lat, long float64, err error) {
+	if lat, err = x.coordinate(GPSLatitude, GPSLatitudeRef, "N", "S", 90); err != nil {
+		return 0, 0, err
+	}
+	if long, err = x.coordinate(GPSLongitude, GPSLongitudeRef, "E", "W", 180); err != nil {
+		return 0, 0, err
+	}
+	return lat, long, nil
+}
+
+// Altitude returns the altitude at which the photo was taken, in meters.
+// Negative values are below sea level.
+func (x *Exif) Altitude() (float64, error) {
+	t, err := x.Get(GPSAltitude)
+	if err != nil {
+		return 0, err
+	}
+	ans, err := t.float(0)
+	if err != nil {
+		return 0, err
+	}
+	// the reference is optional, the default is above sea level
+	if ref, err := x.Get(GPSAltitudeRef); err == nil {
+		if v, err := ref.Int(0); err == nil && v == 1 {
+			ans = -ans
+		}
+	}
+	return ans, nil
+}
+
 // Decode parses EXIF data, which must be in the TIFF format, optionally
 // preceded by the "Exif\0\0" marker used in JPEG files. A complete TIFF file
 // can also be used. The returned object does not reference data. An error is
@@ -213,18 +345,21 @@ func Decode(data []byte) (*Exif, error) {
 		return nil, errors.New("exif: not a TIFF header")
 	}
 	d := decoder{data: data, order: order, tags: map[FieldName]*Tag{}}
-	sub_directory, err := d.read_directory(uint64(order.Uint32(data[4:])), ifd0_fields)
+	sub, err := d.read_directory(uint64(order.Uint32(data[4:])), ifd0_fields)
 	if err != nil {
 		return nil, err
 	}
-	if sub_directory > 0 {
-		// A broken sub-directory must not prevent use of the fields in IFD0.
-		// Its own pointers are ignored.
+	// A broken sub-directory must not prevent use of the other fields, so
+	// errors are ignored, as are any pointers in the sub-directories.
+	if sub.exif > 0 {
 		camera_make, model := d.tags[Make], d.tags[Model]
-		_, _ = d.read_directory(sub_directory, exif_fields)
+		_, _ = d.read_directory(sub.exif, exif_fields)
 		// values from IFD0 take precedence, unless empty
 		d.restore(Make, camera_make)
 		d.restore(Model, model)
+	}
+	if sub.gps > 0 {
+		_, _ = d.read_directory(sub.gps, gps_fields)
 	}
 	// copy only after all entries are read, so that repeated entries do not
 	// cause repeated copies
@@ -249,24 +384,28 @@ func (d *decoder) restore(name FieldName, t *Tag) {
 	}
 }
 
+// Offsets of the sub-directories, zero if not present
+type sub_directories struct{ exif, gps uint64 }
+
 // read_directory loads the specified fields from the directory at offset,
-// returning the offset of the Exif sub-directory, if the directory has one.
-func (d *decoder) read_directory(offset uint64, fields map[uint16]FieldName) (sub_directory uint64, err error) {
+// returning the offsets of the sub-directories it points to.
+func (d *decoder) read_directory(offset uint64, fields map[uint16]FieldName) (sub sub_directories, err error) {
 	size := uint64(len(d.data))
 	if offset < 8 || offset+2 > size {
-		return 0, fmt.Errorf("exif: invalid offset to directory: %d", offset)
+		return sub, fmt.Errorf("exif: invalid offset to directory: %d", offset)
 	}
 	num := uint64(d.order.Uint16(d.data[offset:]))
 	offset += 2
 	const entry_size = 12
 	if offset+num*entry_size > size {
-		return 0, errors.New("exif: directory is truncated")
+		return sub, errors.New("exif: directory is truncated")
 	}
 	for i := range num {
 		entry := d.data[offset+i*entry_size:][:entry_size]
 		id := d.order.Uint16(entry)
 		name, found := fields[id]
-		if !found && id != exif_pointer {
+		is_pointer := id == exif_pointer || id == gps_pointer
+		if !found && !is_pointer {
 			continue
 		}
 		typ := dataType(d.order.Uint16(entry[2:]))
@@ -283,13 +422,17 @@ func (d *decoder) read_directory(offset uint64, fields map[uint16]FieldName) (su
 			}
 			val = d.data[start:]
 		}
-		if id == exif_pointer {
+		if is_pointer {
 			if (typ == dtLong || typ == dtIFD) && n == 4 {
-				sub_directory = uint64(d.order.Uint32(val))
+				if id == exif_pointer {
+					sub.exif = uint64(d.order.Uint32(val))
+				} else {
+					sub.gps = uint64(d.order.Uint32(val))
+				}
 			}
 			continue
 		}
 		d.tags[name] = &Tag{typ: typ, order: d.order, val: val[:n]}
 	}
-	return sub_directory, nil
+	return sub, nil
 }
