@@ -33,10 +33,12 @@ type Data struct {
 }
 
 func (s *Data) Clone() *Data {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
 	return &Data{
 		Format: s.Format, PixelWidth: s.PixelWidth, PixelHeight: s.PixelHeight, BitsPerComponent: s.BitsPerComponent,
 		HasFrames: s.HasFrames, NumFrames: s.NumFrames, NumPlays: s.NumPlays, CICP: s.CICP,
-		exifData: slices.Clone(s.exifData), exifErr: s.exifErr, iccProfileData: slices.Clone(s.iccProfileData),
+		exifData: slices.Clone(s.exifData), exif: s.exif, exifErr: s.exifErr, iccProfileData: slices.Clone(s.iccProfileData),
 		iccProfileErr: s.iccProfileErr,
 	}
 }
