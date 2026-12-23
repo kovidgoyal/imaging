@@ -6,9 +6,9 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/kovidgoyal/imaging/exif"
 	"github.com/kovidgoyal/imaging/prism/meta/icc"
 	"github.com/kovidgoyal/imaging/types"
-	"github.com/rwcarlsen/goexif/exif"
 )
 
 var _ = fmt.Println
@@ -74,7 +74,7 @@ func (md *Data) Exif() (*exif.Exif, error) {
 	if len(md.exifData) == 0 {
 		return nil, nil
 	}
-	md.exif, md.exifErr = exif.Decode(bytes.NewReader(md.exifData))
+	md.exif, md.exifErr = exif.Decode(md.exifData)
 	return md.exif, md.exifErr
 }
 

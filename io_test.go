@@ -2,12 +2,14 @@ package imaging
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/color/palette"
 	"image/draw"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"os"
@@ -310,4 +312,30 @@ func TestAutoOrientation(t *testing.T) {
 	if _, err := Decode(strings.NewReader("invalid data"), AutoOrientation(true)); err == nil {
 		t.Fatal("expected error got nil")
 	}
+}
+
+// Two EXIF directories that name each other as the next one
+func TestExifDirectoryLoop(t *testing.T) {
+	le := binary.LittleEndian
+	tiff := le.AppendUint32([]byte("II*\x00"), 8)
+	// IFD at 8: orientation = 6, next IFD at 26
+	tiff = le.AppendUint16(tiff, 1)
+	tiff = le.AppendUint16(tiff, 0x0112)
+	tiff = le.AppendUint16(tiff, 3)
+	tiff = le.AppendUint32(tiff, 1)
+	tiff = le.AppendUint32(tiff, 6)
+	tiff = le.AppendUint32(tiff, 26)
+	// IFD at 26: no tags, next IFD at 8
+	tiff = le.AppendUint16(tiff, 0)
+	tiff = le.AppendUint32(tiff, 8)
+
+	var b bytes.Buffer
+	require.NoError(t, jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, 3, 2)), nil))
+	app1 := append([]byte("Exif\x00\x00"), tiff...)
+	data := append([]byte{0xff, 0xd8, 0xff, 0xe1}, binary.BigEndian.AppendUint16(nil, uint16(len(app1)+2))...)
+	data = append(append(data, app1...), b.Bytes()[2:]...)
+
+	img, err := Decode(bytes.NewReader(data))
+	require.NoError(t, err)
+	require.Equal(t, image.Rect(0, 0, 2, 3), img.Bounds())
 }

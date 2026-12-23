@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kovidgoyal/imaging/exif"
 	"github.com/kovidgoyal/imaging/prism/meta"
 	"github.com/kovidgoyal/imaging/types"
 	"github.com/kovidgoyal/jxl"
-	"github.com/rwcarlsen/goexif/exif"
 	"github.com/stretchr/testify/require"
 )
 
