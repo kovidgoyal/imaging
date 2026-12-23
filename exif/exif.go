@@ -1,12 +1,16 @@
-// Package exif reads the EXIF metadata that the imaging package needs, at
-// present only the orientation of the image.
+// Package exif reads a small set of EXIF fields: the orientation of the image
+// and basic details about how a photograph was taken.
 //
 // It is derived from github.com/rwcarlsen/goexif, Copyright (c) 2012, Robert
 // Carlsen & Contributors, see the LICENSE file in this directory.
 //
-// The input is untrusted, so only the first directory (IFD0) is read. Offsets
-// to other directories are never followed, which means that directories
-// pointing at each other cannot cause a loop.
+// The input is untrusted, so at most two directories are read: the first one
+// (IFD0) and the Exif sub-directory it points to. No other offsets to
+// directories are followed, which means that directories pointing at each other
+// cannot cause a loop. Values longer than a few KB are ignored.
+//
+// Strings are returned as found in the file and can contain control characters,
+// so they must be sanitized before being displayed, for example in a terminal.
 package exif
 
 import (
@@ -14,32 +18,66 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 )
 
 // FieldName is the name of an EXIF field.
 type FieldName string
 
-// Orientation is the field that specifies how to transform an image to display
-// it correctly.
-const Orientation FieldName = "Orientation"
+// The supported fields. The type of value that each normally has is noted.
+const (
+	Orientation        FieldName = "Orientation"        // integer
+	Make               FieldName = "Make"               // string
+	Model              FieldName = "Model"              // string
+	DateTime           FieldName = "DateTime"           // string, when the file was last changed
+	DateTimeOriginal   FieldName = "DateTimeOriginal"   // string, when the photo was taken
+	OffsetTime         FieldName = "OffsetTime"         // string, time zone of DateTime
+	OffsetTimeOriginal FieldName = "OffsetTimeOriginal" // string, time zone of DateTimeOriginal
+	LensModel          FieldName = "LensModel"          // string
+	ExposureTime       FieldName = "ExposureTime"       // rational, in seconds
+	FNumber            FieldName = "FNumber"            // rational
+	ISOSpeedRatings    FieldName = "ISOSpeedRatings"    // integer
+	FocalLength        FieldName = "FocalLength"        // rational, in millimeters
+)
 
-// The fields that are loaded, all others are ignored
-var fields = map[uint16]FieldName{0x0112: Orientation}
+// The fields that are loaded from each directory, all others are ignored
+var ifd0_fields = map[uint16]FieldName{
+	0x010f: Make, 0x0110: Model, 0x0112: Orientation, 0x0132: DateTime,
+}
+
+// Some cameras store Make and Model only in the sub-directory
+var exif_fields = map[uint16]FieldName{
+	0x010f: Make, 0x0110: Model,
+	0x829a: ExposureTime, 0x829d: FNumber, 0x8827: ISOSpeedRatings,
+	0x9003: DateTimeOriginal, 0x9010: OffsetTime, 0x9011: OffsetTimeOriginal,
+	0x920a: FocalLength, 0xa434: LensModel,
+}
+
+// The tag in IFD0 that points to the Exif sub-directory
+const exif_pointer = 0x8769
+
+// Larger values are ignored
+const max_value_size = 4096
 
 type dataType uint16
 
 const (
-	dtByte   dataType = 1
-	dtShort  dataType = 3
-	dtLong   dataType = 4
-	dtSByte  dataType = 6
-	dtSShort dataType = 8
-	dtSLong  dataType = 9
+	dtByte     dataType = 1
+	dtASCII    dataType = 2
+	dtShort    dataType = 3
+	dtLong     dataType = 4
+	dtRational dataType = 5
+	dtSByte    dataType = 6
+	dtSShort   dataType = 8
+	dtSLong    dataType = 9
+	dtIFD      dataType = 13
 )
 
-// Size in bytes of the integer types, the only ones supported
+// Size in bytes of the supported types
 var typeSize = map[dataType]uint64{
-	dtByte: 1, dtShort: 2, dtLong: 4, dtSByte: 1, dtSShort: 2, dtSLong: 4,
+	dtByte: 1, dtASCII: 1, dtShort: 2, dtLong: 4, dtRational: 8, dtSByte: 1,
+	dtSShort: 2, dtSLong: 4, dtIFD: 4,
 }
 
 // TagNotPresentError is returned when the requested field is not present.
@@ -49,20 +87,31 @@ func (t TagNotPresentError) Error() string {
 	return fmt.Sprintf("exif: tag %q is not present", string(t))
 }
 
-// Tag is an integer valued EXIF tag.
+// Tag is an EXIF tag.
 type Tag struct {
 	typ   dataType
 	order binary.ByteOrder
 	val   []byte
 }
 
-// Int returns the i'th value of this tag.
-func (t *Tag) Int(i int) (int, error) {
-	sz := int(typeSize[t.typ])
-	if i < 0 || i >= len(t.val)/sz {
-		return 0, fmt.Errorf("exif: tag value index %d out of range", i)
+func (t *Tag) check_index(i int) error {
+	if i < 0 || i >= len(t.val)/int(typeSize[t.typ]) {
+		return fmt.Errorf("exif: tag value index %d out of range", i)
 	}
-	v := t.val[i*sz:]
+	return nil
+}
+
+// Int returns the i'th value of an integer tag.
+func (t *Tag) Int(i int) (int, error) {
+	switch t.typ {
+	case dtByte, dtShort, dtLong, dtSByte, dtSShort, dtSLong:
+	default:
+		return 0, errors.New("exif: tag is not an integer")
+	}
+	if err := t.check_index(i); err != nil {
+		return 0, err
+	}
+	v := t.val[i*int(typeSize[t.typ]):]
 	switch t.typ {
 	case dtByte:
 		return int(v[0]), nil
@@ -79,6 +128,29 @@ func (t *Tag) Int(i int) (int, error) {
 	}
 }
 
+// Rat2 returns the i'th value of a rational tag as a numerator and
+// denominator. Note that the denominator can be zero.
+func (t *Tag) Rat2(i int) (num, den int64, err error) {
+	if t.typ != dtRational {
+		return 0, 0, errors.New("exif: tag is not a rational")
+	}
+	if err = t.check_index(i); err != nil {
+		return 0, 0, err
+	}
+	v := t.val[i*8:]
+	return int64(t.order.Uint32(v)), int64(t.order.Uint32(v[4:])), nil
+}
+
+// StringVal returns the value of a string tag, without trailing padding.
+// Invalid UTF-8 is replaced.
+func (t *Tag) StringVal() (string, error) {
+	if t.typ != dtASCII {
+		return "", errors.New("exif: tag is not a string")
+	}
+	val, _, _ := bytes.Cut(t.val, []byte{0})
+	return strings.TrimRight(strings.ToValidUTF8(string(val), "\ufffd"), " "), nil
+}
+
 // Exif is decoded EXIF data.
 type Exif struct {
 	tags map[FieldName]*Tag
@@ -93,9 +165,39 @@ func (x *Exif) Get(name FieldName) (*Tag, error) {
 	return nil, TagNotPresentError(name)
 }
 
+func (x *Exif) string_field(name FieldName) (string, error) {
+	t, err := x.Get(name)
+	if err != nil {
+		return "", err
+	}
+	return t.StringVal()
+}
+
+// DateTime returns the time the photo was taken, from DateTimeOriginal, falling
+// back to DateTime. If the EXIF data does not specify a time zone, the returned
+// time is in time.Local.
+func (x *Exif) DateTime() (time.Time, error) {
+	offset_field := OffsetTimeOriginal
+	val, err := x.string_field(DateTimeOriginal)
+	if err != nil {
+		offset_field = OffsetTime
+		if val, err = x.string_field(DateTime); err != nil {
+			return time.Time{}, err
+		}
+	}
+	const layout = "2006:01:02 15:04:05"
+	if offset, err := x.string_field(offset_field); err == nil {
+		if ans, err := time.Parse(layout+"-07:00", val+offset); err == nil {
+			return ans, nil
+		}
+	}
+	return time.ParseInLocation(layout, val, time.Local)
+}
+
 // Decode parses EXIF data, which must be in the TIFF format, optionally
 // preceded by the "Exif\0\0" marker used in JPEG files. A complete TIFF file
-// can also be used. The returned object does not reference data.
+// can also be used. The returned object does not reference data. An error is
+// returned only if the first directory cannot be read.
 func Decode(data []byte) (*Exif, error) {
 	data = bytes.TrimPrefix(data, []byte("Exif\x00\x00"))
 	if len(data) < 8 {
@@ -110,44 +212,84 @@ func Decode(data []byte) (*Exif, error) {
 	default:
 		return nil, errors.New("exif: not a TIFF header")
 	}
-	size := uint64(len(data))
-	offset := uint64(order.Uint32(data[4:]))
-	if offset < 8 || offset+2 > size {
-		return nil, fmt.Errorf("exif: invalid offset to first directory: %d", offset)
+	d := decoder{data: data, order: order, tags: map[FieldName]*Tag{}}
+	sub_directory, err := d.read_directory(uint64(order.Uint32(data[4:])), ifd0_fields)
+	if err != nil {
+		return nil, err
 	}
-	num := uint64(order.Uint16(data[offset:]))
+	if sub_directory > 0 {
+		// A broken sub-directory must not prevent use of the fields in IFD0.
+		// Its own pointers are ignored.
+		camera_make, model := d.tags[Make], d.tags[Model]
+		_, _ = d.read_directory(sub_directory, exif_fields)
+		// values from IFD0 take precedence, unless empty
+		d.restore(Make, camera_make)
+		d.restore(Model, model)
+	}
+	// copy only after all entries are read, so that repeated entries do not
+	// cause repeated copies
+	for _, t := range d.tags {
+		t.val = bytes.Clone(t.val)
+	}
+	return &Exif{tags: d.tags}, nil
+}
+
+type decoder struct {
+	data  []byte
+	order binary.ByteOrder
+	tags  map[FieldName]*Tag
+}
+
+// restore puts back a previously read string tag, if it has a value.
+func (d *decoder) restore(name FieldName, t *Tag) {
+	if t != nil {
+		if val, err := t.StringVal(); err == nil && val != "" {
+			d.tags[name] = t
+		}
+	}
+}
+
+// read_directory loads the specified fields from the directory at offset,
+// returning the offset of the Exif sub-directory, if the directory has one.
+func (d *decoder) read_directory(offset uint64, fields map[uint16]FieldName) (sub_directory uint64, err error) {
+	size := uint64(len(d.data))
+	if offset < 8 || offset+2 > size {
+		return 0, fmt.Errorf("exif: invalid offset to directory: %d", offset)
+	}
+	num := uint64(d.order.Uint16(d.data[offset:]))
 	offset += 2
 	const entry_size = 12
 	if offset+num*entry_size > size {
-		return nil, errors.New("exif: first directory is truncated")
+		return 0, errors.New("exif: directory is truncated")
 	}
-	x := &Exif{tags: map[FieldName]*Tag{}}
 	for i := range num {
-		entry := data[offset+i*entry_size:][:entry_size]
-		name, found := fields[order.Uint16(entry)]
-		if !found {
+		entry := d.data[offset+i*entry_size:][:entry_size]
+		id := d.order.Uint16(entry)
+		name, found := fields[id]
+		if !found && id != exif_pointer {
 			continue
 		}
-		typ := dataType(order.Uint16(entry[2:]))
-		n := typeSize[typ] * uint64(order.Uint32(entry[4:]))
-		if n == 0 {
+		typ := dataType(d.order.Uint16(entry[2:]))
+		n := typeSize[typ] * uint64(d.order.Uint32(entry[4:]))
+		if n == 0 || n > max_value_size {
 			continue
 		}
 		// values that fit in four bytes are stored in the entry itself
 		val := entry[8:]
 		if n > 4 {
-			start := uint64(order.Uint32(val))
+			start := uint64(d.order.Uint32(val))
 			if start+n > size {
 				continue
 			}
-			val = data[start:]
+			val = d.data[start:]
 		}
-		x.tags[name] = &Tag{typ: typ, order: order, val: val[:n]}
+		if id == exif_pointer {
+			if (typ == dtLong || typ == dtIFD) && n == 4 {
+				sub_directory = uint64(d.order.Uint32(val))
+			}
+			continue
+		}
+		d.tags[name] = &Tag{typ: typ, order: d.order, val: val[:n]}
 	}
-	// copy only after all entries are read, so that repeated entries do not
-	// cause repeated copies
-	for _, t := range x.tags {
-		t.val = bytes.Clone(t.val)
-	}
-	return x, nil
+	return sub_directory, nil
 }
