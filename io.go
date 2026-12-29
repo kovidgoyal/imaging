@@ -31,7 +31,6 @@ import (
 
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
 )
 
 type fileSystem interface {
@@ -430,6 +429,8 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 		switch md.Format {
 		case JPEG:
 			img, err = myjpeg.Decode(r)
+		case WEBP:
+			img, err = webp.Decode(r)
 		case PNG:
 			var p apng.APNG
 			if p, err = apng.DecodeAllWithLimit(r, cfg.max_pixels); err == nil {

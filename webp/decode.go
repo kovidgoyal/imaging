@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"math"
 
 	"github.com/kovidgoyal/imaging/streams"
 	"github.com/kovidgoyal/imaging/types"
@@ -119,7 +120,9 @@ func decode(r io.Reader, configOnly bool) (image.Image, image.Config, error) {
 			return m, image.Config{}, nil
 
 		case fccVP8L:
-			if wantAlpha || alpha != nil {
+			// lossless data has its own alpha channel, so the VP8X alpha
+			// flag can be set without an ALPH chunk
+			if alpha != nil {
 				return nil, image.Config{}, errInvalidFormat
 			}
 			if configOnly {
@@ -169,6 +172,11 @@ func decode(r io.Reader, configOnly bool) (image.Image, image.Config, error) {
 				return nil, image.Config{}, errInvalidFormat
 			}
 			h := parseVP8XHeader(chunkData)
+			// The spec limits the canvas to 2^32 - 1 pixels, but it also
+			// needs to fit in an int
+			if uint64(h.CanvasWidth)*uint64(h.CanvasHeight) > math.MaxInt32 {
+				return nil, image.Config{}, errInvalidFormat
+			}
 			wantAlpha = h.Alpha
 			widthMinusOne = h.CanvasWidth - 1
 			heightMinusOne = h.CanvasHeight - 1
@@ -319,6 +327,10 @@ func DecodeAnimatedWithLimit(r io.Reader, max_pixels int64) (*AnimatedWEBP, erro
 func DecodeConfig(r io.Reader) (image.Config, error) {
 	_, c, err := decode(r, true)
 	return c, err
+}
+
+func init() {
+	image.RegisterFormat("webp", "RIFF????WEBPVP8", Decode, DecodeConfig)
 }
 
 // DecodeVP8XHeader will return the decoded VP8XHeader if this file is in the Extended File Format
