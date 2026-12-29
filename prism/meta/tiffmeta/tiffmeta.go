@@ -1,6 +1,7 @@
 package tiffmeta
 
 import (
+	"bytes"
 	"fmt"
 	"image/color"
 	"io"
@@ -44,13 +45,11 @@ func BitsPerComponent(c color.Model) uint32 {
 	}
 }
 
-func ExtractMetadata(r_ io.Reader) (md *meta.Data, err error) {
-	r := r_.(io.ReadSeeker)
-	pos, err := r.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return nil, err
-	}
-	c, err := tiff.DecodeConfig(r)
+func ExtractMetadata(r io.Reader) (md *meta.Data, err error) {
+	// The data is read twice, so record what is consumed the first time, as r
+	// need not be seekable
+	consumed := &bytes.Buffer{}
+	c, err := tiff.DecodeConfig(io.TeeReader(r, consumed))
 	if err != nil {
 		if strings.Contains(err.Error(), "malformed header") {
 			err = nil
@@ -61,10 +60,7 @@ func ExtractMetadata(r_ io.Reader) (md *meta.Data, err error) {
 		Format: types.TIFF, PixelWidth: uint32(c.Width), PixelHeight: uint32(c.Height),
 		BitsPerComponent: BitsPerComponent(c.ColorModel),
 	}
-	if _, err = r.Seek(pos, io.SeekStart); err != nil {
-		return nil, err
-	}
-	data, err := io.ReadAll(r)
+	data, err := io.ReadAll(io.MultiReader(consumed, r))
 	if err != nil {
 		return nil, err
 	}
