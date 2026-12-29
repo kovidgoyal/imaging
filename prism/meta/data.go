@@ -44,7 +44,8 @@ func (s *Data) Clone() *Data {
 }
 
 func (s *Data) IsSRGB() bool {
-	if s.CICP.IsSet {
+	// unsupported CICP values are ignored, as when converting colors
+	if s.CICP.IsSet && (s.CICP.IsSRGB() || s.CICP.PipelineToSRGB() != nil) {
 		return s.CICP.IsSRGB()
 	}
 	p, err := s.ICCProfile()

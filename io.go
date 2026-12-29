@@ -211,17 +211,21 @@ func fix_colors(images []*Frame, md *meta.Data, cfg *decodeConfig) error {
 	if md == nil || cfg.outputColorspace != SRGB_COLORSPACE {
 		return nil
 	}
-	if md.CICP.IsSet && !md.CICP.IsSRGB() {
-		p := md.CICP.PipelineToSRGB()
-		if p == nil {
-			return fmt.Errorf("cannot convert colorspace, unknown %s", md.CICP)
+	if md.CICP.IsSet {
+		if md.CICP.IsSRGB() {
+			// cICP takes precedence over any ICC profile
+			return nil
 		}
-		for _, f := range images {
-			if f.Image, err = convert(p, f.Image); err != nil {
-				return err
+		if p := md.CICP.PipelineToSRGB(); p != nil {
+			for _, f := range images {
+				if f.Image, err = convert(p, f.Image); err != nil {
+					return err
+				}
 			}
+			return nil
 		}
-		return nil
+		// Unsupported values, such as "unspecified", are ignored in favor of
+		// the ICC profile, if any, as required by the PNG specification
 	}
 	profile, err := md.ICCProfile()
 	if err != nil {

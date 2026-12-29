@@ -127,6 +127,9 @@ parseChunks:
 			if chunk, err = read_chunk(r, ch.Length); err != nil {
 				return nil, err
 			}
+			if len(chunk) != 4 {
+				break // ignore invalid chunks
+			}
 			md.CICP.ColorPrimaries, md.CICP.TransferCharacteristics = chunk[0], chunk[1]
 			md.CICP.MatrixCoefficients, md.CICP.VideoFullRange = chunk[2], chunk[3]
 			md.CICP.IsSet = true

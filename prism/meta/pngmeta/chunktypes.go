@@ -7,5 +7,5 @@ const (
 	chunkTypeIHDR = "IHDR"
 	chunkTypeacTL = "acTL"
 	chunkTypeeXIf = "eXIf"
-	chunkTypecICP = "eICP"
+	chunkTypecICP = "cICP"
 )
