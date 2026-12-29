@@ -87,6 +87,7 @@ type decodeConfig struct {
 	backends                    []Backend
 	rendering_intent            icc.RenderingIntent
 	use_blackpoint_compensation bool
+	max_pixels                  int64
 }
 
 // DecodeOption sets an optional parameter for the Decode and Open functions.
@@ -98,6 +99,28 @@ type DecodeOption func(*decodeConfig)
 func AutoOrientation(enabled bool) DecodeOption {
 	return func(c *decodeConfig) {
 		c.autoOrientation = enabled
+	}
+}
+
+// ErrTooManyPixels is returned, possibly wrapped, when an image is larger than
+// the limit set with MaxPixels.
+var ErrTooManyPixels = types.ErrTooManyPixels
+
+// MaxPixels returns a DecodeOption that limits the number of pixels that will
+// be decoded, to protect against small files that need huge amounts of memory.
+// Decoding fails with ErrTooManyPixels if the image, or all the frames of an
+// animation together, have more than n pixels. By default there is no limit,
+// which is also what zero means.
+//
+// Note that this is not a limit in bytes. Peak memory use is several times n
+// bytes, as a pixel can take up to eight bytes and color conversion, rotation,
+// etc. create copies. Nor does it limit the size of the file that is read.
+//
+// Setting a limit disables the ImageMagick backend, as the limit cannot be
+// enforced there, and rejects files whose size cannot be determined.
+func MaxPixels(n int64) DecodeOption {
+	return func(c *decodeConfig) {
+		c.max_pixels = n
 	}
 }
 
@@ -373,19 +396,20 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 	if md.HasFrames {
 		switch md.Format {
 		case GIF:
+			// the size of the frames is checked by check_size()
 			g, err := gif.DecodeAll(r)
 			if err != nil {
 				return nil, err
 			}
 			ans.populate_from_gif(g)
 		case PNG:
-			png, err := apng.DecodeAll(r)
+			png, err := apng.DecodeAllWithLimit(r, cfg.max_pixels)
 			if err != nil {
 				return nil, err
 			}
 			ans.populate_from_apng(&png)
 		case WEBP:
-			wp, err := webp.DecodeAnimated(r)
+			wp, err := webp.DecodeAnimatedWithLimit(r, cfg.max_pixels)
 			if err != nil {
 				return nil, err
 			}
@@ -407,7 +431,10 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 		case JPEG:
 			img, err = myjpeg.Decode(r)
 		case PNG:
-			img, err = apng.Decode(r)
+			var p apng.APNG
+			if p, err = apng.DecodeAllWithLimit(r, cfg.max_pixels); err == nil {
+				img = p.Frames[0].Image
+			}
 		default:
 			img, _, err = image.Decode(r)
 		}
@@ -443,8 +470,37 @@ func decode_all_magick(inp *types.Input, md *meta.Data, cfg *decodeConfig) (ans 
 	return
 }
 
+// check_size enforces the pixel limit for everything whose size can be known
+// before decoding. The APNG, animated WebP and JPEG XL decoders additionally
+// check each frame.
+func check_size(inp *types.Input, cfg *decodeConfig) (err error) {
+	budget := types.PixelBudget{Max: cfg.max_pixels}
+	var format_name string
+	inp.Reader, err = streams.CallbackWithSeekable(inp.Reader, func(r io.Reader) error {
+		c, name, err := image.DecodeConfig(r)
+		if err != nil {
+			return fmt.Errorf("cannot determine the image size to enforce the pixel limit: %w", err)
+		}
+		format_name = name
+		return budget.CheckSize(c.Width, c.Height)
+	})
+	if err != nil || format_name != "gif" {
+		return
+	}
+	inp.Reader, err = streams.CallbackWithSeekable(inp.Reader, func(r io.Reader) error {
+		return check_gif_frames(r, &budget)
+	})
+	return
+}
+
 func decode_all(inp *types.Input, opts []DecodeOption) (ans *Image, err error) {
 	cfg := NewDecodeConfig(opts...)
+	if cfg.max_pixels > 0 {
+		cfg.backends = slices.DeleteFunc(cfg.backends, func(b Backend) bool { return b == MAGICK_IMAGE })
+		if len(cfg.backends) == 0 {
+			return nil, fmt.Errorf("MaxPixels cannot be used with the ImageMagick backend")
+		}
+	}
 	if !magick.HasMagick() {
 		cfg.backends = slices.DeleteFunc(cfg.backends, func(b Backend) bool { return b == MAGICK_IMAGE })
 	}
@@ -465,6 +521,11 @@ func decode_all(inp *types.Input, opts []DecodeOption) (ans *Image, err error) {
 	md, inp.Reader, err = autometa.Load(inp.Reader)
 	if err != nil {
 		return
+	}
+	if cfg.max_pixels > 0 {
+		if err = check_size(inp, cfg); err != nil {
+			return
+		}
 	}
 	var backend_err error
 	for _, backend := range cfg.backends {

@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/kovidgoyal/imaging/streams"
+	"github.com/kovidgoyal/imaging/types"
 	"golang.org/x/image/riff"
 	"golang.org/x/image/vp8"
 	"golang.org/x/image/vp8l"
@@ -17,7 +18,7 @@ var (
 	errNotAnimated = errors.New("the vp8x header did not have the animation bit set")
 )
 
-func decodeAnimated(r io.Reader) (*AnimatedWEBP, error) {
+func decodeAnimated(r io.Reader, budget *types.PixelBudget) (*AnimatedWEBP, error) {
 	riffReader, err := webpRiffReader(r)
 	if err != nil {
 		return nil, err
@@ -25,6 +26,10 @@ func decodeAnimated(r io.Reader) (*AnimatedWEBP, error) {
 
 	vp8xHeader, err := validateVP8XHeader(riffReader)
 	if err != nil {
+		return nil, err
+	}
+
+	if err = budget.CheckSize(int(vp8xHeader.CanvasWidth), int(vp8xHeader.CanvasHeight)); err != nil {
 		return nil, err
 	}
 
@@ -43,7 +48,7 @@ func decodeAnimated(r io.Reader) (*AnimatedWEBP, error) {
 	}
 
 	for {
-		frame, err := parseFrame(riffReader)
+		frame, err := parseFrame(riffReader, budget)
 		if err != nil {
 			if err == io.EOF {
 				break
@@ -94,7 +99,7 @@ func validateANIMHeader(r *riff.Reader) (ANIMHeader, error) {
 	return h, nil
 }
 
-func parseFrame(r *riff.Reader) (*Frame, error) {
+func parseFrame(r *riff.Reader, budget *types.PixelBudget) (*Frame, error) {
 	fourCC, chunkLen, chunkData, err := r.Next()
 	if err != nil {
 		return nil, err
@@ -108,6 +113,14 @@ func parseFrame(r *riff.Reader) (*Frame, error) {
 		return nil, errInvalidFormat
 	}
 	anmfHeader := parseANMFHeader(chunkData)
+	// the alpha channel is allocated using the size from this header
+	if err = budget.CheckSize(int(anmfHeader.FrameWidth), int(anmfHeader.FrameHeight)); err != nil {
+		return nil, err
+	}
+	// the size in the image data can differ from that in the header
+	add_to_budget := func(width, height int) error {
+		return budget.Add(max(width, int(anmfHeader.FrameWidth)), max(height, int(anmfHeader.FrameHeight)))
+	}
 
 	// buffer chunk data based on chunkLen for safety
 	// TODO(patricsss): establish if this is necessary, perhaps chunkData has a bounds
@@ -138,7 +151,7 @@ func parseFrame(r *riff.Reader) (*Frame, error) {
 	var out image.Image
 	switch subFourCC {
 	case fccVP8:
-		i, err = decodeVp8Bitstream(subChunkData, int(subChunkLen))
+		i, err = decodeVp8Bitstream(subChunkData, int(subChunkLen), add_to_budget)
 		if err != nil {
 			return nil, err
 		}
@@ -152,7 +165,19 @@ func parseFrame(r *riff.Reader) (*Frame, error) {
 			out = i
 		}
 	case fccVP8L:
-		out, err = vp8l.Decode(subChunkData)
+		// read the size from the header first, then rewind
+		data, err := io.ReadAll(subChunkData)
+		if err != nil {
+			return nil, err
+		}
+		c, err := vp8l.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		if err = add_to_budget(c.Width, c.Height); err != nil {
+			return nil, err
+		}
+		out, err = vp8l.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil, err
 		}
@@ -166,12 +191,15 @@ func parseFrame(r *riff.Reader) (*Frame, error) {
 	}, nil
 }
 
-func decodeVp8Bitstream(chunkData io.Reader, chunkLen int) (*image.YCbCr, error) {
+func decodeVp8Bitstream(chunkData io.Reader, chunkLen int, add_to_budget func(int, int) error) (*image.YCbCr, error) {
 	dec := vp8.NewDecoder()
 	dec.Init(chunkData, chunkLen)
 
-	_, err := dec.DecodeFrameHeader()
+	fh, err := dec.DecodeFrameHeader()
 	if err != nil {
+		return nil, err
+	}
+	if err = add_to_budget(fh.Width, fh.Height); err != nil {
 		return nil, err
 	}
 

@@ -13,6 +13,7 @@ import (
 	"io"
 
 	"github.com/kovidgoyal/imaging/streams"
+	"github.com/kovidgoyal/imaging/types"
 	"golang.org/x/image/riff"
 	"golang.org/x/image/vp8"
 	"golang.org/x/image/vp8l"
@@ -302,7 +303,15 @@ func Decode(r io.Reader) (image.Image, error) {
 }
 
 func DecodeAnimated(r io.Reader) (*AnimatedWEBP, error) {
-	return decodeAnimated(r)
+	return DecodeAnimatedWithLimit(r, 0)
+}
+
+// DecodeAnimatedWithLimit is like DecodeAnimated, but fails with
+// types.ErrTooManyPixels, before allocating memory for them, if the canvas or
+// all the frames together have more than max_pixels pixels. Zero means no
+// limit.
+func DecodeAnimatedWithLimit(r io.Reader, max_pixels int64) (*AnimatedWEBP, error) {
+	return decodeAnimated(r, &types.PixelBudget{Max: max_pixels})
 }
 
 // DecodeConfig returns the color model and dimensions of a WEBP image without

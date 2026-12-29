@@ -15,6 +15,7 @@ import (
 	"compress/zlib"
 	"encoding/binary"
 	"fmt"
+	"github.com/kovidgoyal/imaging/types"
 	"hash"
 	"hash/crc32"
 	"image"
@@ -127,6 +128,8 @@ type decoder struct {
 	// transparency, as opposed to palette transparency.
 	useTransparent bool
 	transparent    [6]byte
+
+	budget types.PixelBudget
 }
 
 // A FormatError reports that the input is not a valid PNG.
@@ -234,6 +237,10 @@ func (d *decoder) parseIHDR(length uint32) error {
 	if d.cb == cbInvalid {
 		return UnsupportedError(fmt.Sprintf("bit depth %d, color type %d", d.tmp[8], d.tmp[9]))
 	}
+	if err := d.budget.CheckSize(int(w), int(h)); err != nil {
+		return err
+	}
+	d.width, d.height = int(w), int(h)
 	d.a.Frames[0].width, d.a.Frames[0].height = int(w), int(h)
 	return d.verifyChecksum()
 }
@@ -387,6 +394,10 @@ func (d *decoder) Read(p []byte) (int, error) {
 
 // decode decodes the IDAT data into an image.
 func (d *decoder) decode() (image.Image, error) {
+	// check before anything is allocated for this frame
+	if err := d.budget.Add(d.a.Frames[d.frameIndex].width, d.a.Frames[d.frameIndex].height); err != nil {
+		return nil, err
+	}
 	r, err := zlib.NewReader(d)
 	if err != nil {
 		return nil, err
@@ -906,6 +917,21 @@ func (d *decoder) parsefcTL(length uint32) (err error) {
 		return err
 	}
 
+	// Frames must fit inside the image, and the frame using the IDAT data must
+	// cover it exactly. Without this check, the size of a frame could be far
+	// larger than the image size reported by DecodeConfig().
+	if d.stage == dsStart {
+		return chunkOrderError
+	}
+	width, height := uint64(binary.BigEndian.Uint32(d.tmp[4:8])), uint64(binary.BigEndian.Uint32(d.tmp[8:12]))
+	x, y := uint64(binary.BigEndian.Uint32(d.tmp[12:16])), uint64(binary.BigEndian.Uint32(d.tmp[16:20]))
+	if width == 0 || height == 0 || x+width > uint64(d.width) || y+height > uint64(d.height) {
+		return FormatError("frame does not fit inside the image")
+	}
+	if d.stage < dsSeenIDAT && (width != uint64(d.width) || height != uint64(d.height)) {
+		return FormatError("size of the first frame does not match the image")
+	}
+
 	if d.frameIndex >= len(d.a.Frames) {
 		d.a.Frames = append(d.a.Frames, Frame{})
 	}
@@ -1064,7 +1090,15 @@ func (d *decoder) checkHeader() error {
 // frame should not be part of the result.
 // The type of Image returned depends on the PNG contents.
 func DecodeAll(r io.Reader) (APNG, error) {
+	return DecodeAllWithLimit(r, 0)
+}
+
+// DecodeAllWithLimit is like DecodeAll, but fails with types.ErrTooManyPixels,
+// before allocating memory for them, if the image or all its frames together
+// have more than max_pixels pixels. Zero means no limit.
+func DecodeAllWithLimit(r io.Reader, max_pixels int64) (APNG, error) {
 	d := &decoder{
+		budget:     types.PixelBudget{Max: max_pixels},
 		r:          r,
 		crc:        crc32.NewIEEE(),
 		frameIndex: 0,

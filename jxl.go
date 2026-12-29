@@ -2,9 +2,11 @@ package imaging
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"time"
 
 	"github.com/kovidgoyal/imaging/nrgb"
@@ -63,17 +65,30 @@ func (self *Image) populate_from_jxl(r io.Reader, cfg *decodeConfig) error {
 		return err
 	}
 	opts := jxl_options(&h, cfg)
+	if cfg.max_pixels > 0 {
+		// check_size() has already checked the size of the image itself, but
+		// frames can be larger than it
+		opts.FrameSizeLimit = int(min(cfg.max_pixels, int64(jxl.DefaultFrameSizeLimit)))
+		opts.MaxFrames = int(max(1, min(cfg.max_pixels/max(1, int64(h.Width)*int64(h.Height)), math.MaxInt32)))
+	}
+	// the decoder reports too many frames as an unsupported feature
+	limit_error := func(err error) error {
+		if cfg.max_pixels > 0 && (errors.Is(err, jxl.ErrFrameTooLarge) || errors.Is(err, jxl.ErrUnsupported)) {
+			return fmt.Errorf("%w, or the file is unsupported: %w", ErrTooManyPixels, err)
+		}
+		return err
+	}
 	var ci jxl.ColorInfo
 	if !h.Animated {
 		var img image.Image
 		if img, ci, err = jxl.DecodeColor(bytes.NewReader(data), opts); err != nil {
-			return err
+			return limit_error(err)
 		}
 		self.Frames = append(self.Frames, &Frame{Number: 1, Image: jxl_image(img)})
 	} else {
 		a, err := jxl.DecodeAll(bytes.NewReader(data), opts)
 		if err != nil {
-			return err
+			return limit_error(err)
 		}
 		ci = a.Color
 		self.LoopCount = uint(max(0, a.Loops))
