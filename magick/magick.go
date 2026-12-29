@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -236,8 +237,57 @@ func parse_identify_record(ans *IdentifyRecord, raw *IdentifyOutput) (err error)
 	return
 }
 
-func identify(path *input) (ans []IdentifyRecord, err error) {
-	cmd := []string{"identify"}
+// Upper bound on the memory ImageMagick uses per pixel of the limit. A pixel in
+// its cache takes up to 20 bytes and processing can need a few copies.
+const bytes_per_pixel_of_limit = 64
+
+// limit_args returns the arguments that stop ImageMagick from using much more
+// memory than an image of max_pixels needs, or disk space
+func limit_args(max_pixels int64) []string {
+	if max_pixels <= 0 {
+		return nil
+	}
+	const overhead = 256 * 1024 * 1024
+	n := int64(math.MaxInt64)
+	if max_pixels < (math.MaxInt64-overhead)/bytes_per_pixel_of_limit {
+		n = max_pixels*bytes_per_pixel_of_limit + overhead
+	}
+	q := strconv.FormatInt(n, 10) + "B"
+	return []string{"-limit", "memory", q, "-limit", "map", q, "-limit", "disk", "0"}
+}
+
+// check_limit reads only the image dimensions, checking them against max_pixels
+// before anything that decodes pixel data is run
+func check_limit(path *input, max_pixels int64) error {
+	cmd := append([]string{"identify"}, limit_args(max_pixels)...)
+	cmd = append(cmd, "-ping", "-format", "%W %H %w %h\n", "--", path.arg)
+	output, err := RunMagick(path, cmd)
+	if err != nil {
+		return fmt.Errorf("Failed to identify image at path: %s with error: %w", path, err)
+	}
+	budget := types.PixelBudget{Max: max_pixels}
+	num_frames := 0
+	for line := range strings.Lines(string(output)) {
+		var canvas_width, canvas_height, width, height int
+		if _, err = fmt.Sscan(line, &canvas_width, &canvas_height, &width, &height); err != nil {
+			return fmt.Errorf("ImageMagick identify returned malformed output: %q", line)
+		}
+		if err = budget.CheckSize(canvas_width, canvas_height); err != nil {
+			return err
+		}
+		if err = budget.Add(width, height); err != nil {
+			return err
+		}
+		num_frames++
+	}
+	if num_frames == 0 {
+		return fmt.Errorf("ImageMagick found no images at path: %s", path)
+	}
+	return nil
+}
+
+func identify(path *input, max_pixels int64) (ans []IdentifyRecord, err error) {
+	cmd := append([]string{"identify"}, limit_args(max_pixels)...)
 	q := `{"fmt":"%m","canvas":"%g","transparency":"%A","gap":"%T","index":"%p","size":"%wx%h",` +
 		`"dpi":"%xx%y","dispose":"%D","orientation":"%[EXIF:Orientation]","colorspace":"%[colorspace]"},`
 	cmd = append(cmd, "-format", q, "--", path.arg)
@@ -289,8 +339,8 @@ func is_not_srgb(name string) bool {
 	return name != "" && strings.ToUpper(name) != "SRGB"
 }
 
-func render(path *input, ro *RenderOptions, is_srgb bool, frames []IdentifyRecord) (ans []*ImageFrame, err error) {
-	cmd := []string{}
+func render(path *input, ro *RenderOptions, is_srgb bool, frames []IdentifyRecord, max_pixels int64) (ans []*ImageFrame, err error) {
+	cmd := limit_args(max_pixels)
 	add_alpha_remove := false
 	if ro.Background == nil {
 		cmd = append(cmd, "-background", "none")
@@ -514,25 +564,38 @@ func magick_input_path(i *types.Input) (inp *input, err error) {
 }
 
 func OpenAll(input *types.Input, md *meta.Data, callback func(w, h int) RenderOptions) (ans *Image, err error) {
+	return OpenAllWithLimit(input, md, callback, 0)
+}
+
+// OpenAllWithLimit is like OpenAll, but fails with types.ErrTooManyPixels if
+// ImageMagick reports that the canvas or all frames together have more than
+// max_pixels pixels, and limits the memory and disk space ImageMagick can use.
+// Zero means no limit.
+func OpenAllWithLimit(input *types.Input, md *meta.Data, callback func(w, h int) RenderOptions, max_pixels int64) (ans *Image, err error) {
 	if !HasMagick() {
 		return nil, fmt.Errorf("the magick command as not found in PATH")
 	}
 	// ImageMagick needs to be told explicitly to use APNG otherwise it only returns the first frame
 	i, err := magick_input_path(input)
+	if err != nil {
+		return nil, err
+	}
 	if i.os_file != nil && i.needs_close {
 		defer i.os_file.Close()
 	}
 	if i.needs_remove != "" {
 		defer os.Remove(i.needs_remove)
 	}
-	if err != nil {
-		return nil, err
-	}
 	is_apng := md != nil && md.Format == types.PNG && md.HasFrames
 	if is_apng {
 		i.arg = "APNG:" + i.arg
 	}
-	identify_records, err := identify(i)
+	if max_pixels > 0 {
+		if err = check_limit(i, max_pixels); err != nil {
+			return nil, err
+		}
+	}
+	identify_records, err := identify(i, max_pixels)
 	if err != nil {
 		return nil, err
 	}
@@ -542,7 +605,7 @@ func OpenAll(input *types.Input, md *meta.Data, callback func(w, h int) RenderOp
 		is_srgb = md.IsSRGB()
 	}
 	ro := callback(identify_records[0].Canvas.Width, identify_records[0].Canvas.Height)
-	frames, err := render(i, &ro, is_srgb, identify_records)
+	frames, err := render(i, &ro, is_srgb, identify_records, max_pixels)
 	if err != nil {
 		return nil, err
 	}

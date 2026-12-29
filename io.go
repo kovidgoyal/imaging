@@ -28,6 +28,7 @@ import (
 	"github.com/kovidgoyal/imaging/streams"
 	"github.com/kovidgoyal/imaging/types"
 	"github.com/kovidgoyal/imaging/webp"
+	"github.com/kovidgoyal/jxl"
 
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
@@ -87,6 +88,7 @@ type decodeConfig struct {
 	rendering_intent            icc.RenderingIntent
 	use_blackpoint_compensation bool
 	max_pixels                  int64
+	magick_with_max_pixels      bool
 }
 
 // DecodeOption sets an optional parameter for the Decode and Open functions.
@@ -116,10 +118,26 @@ var ErrTooManyPixels = types.ErrTooManyPixels
 // etc. create copies. Nor does it limit the size of the file that is read.
 //
 // Setting a limit disables the ImageMagick backend, as the limit cannot be
-// enforced there, and rejects files whose size cannot be determined.
+// enforced as strictly there, and rejects files whose size cannot be
+// determined. See AllowMagickWithMaxPixels.
 func MaxPixels(n int64) DecodeOption {
 	return func(c *decodeConfig) {
 		c.max_pixels = n
+	}
+}
+
+// AllowMagickWithMaxPixels returns a DecodeOption that allows the ImageMagick
+// backend to be used even when a limit is set with MaxPixels. It is off by
+// default.
+//
+// The sizes that ImageMagick reports are checked against the limit before it is
+// asked to decode, and it is run with limits on the memory and disk space it
+// can use, derived from the pixel limit. This is weaker than the checks done in
+// Go. In particular, ImageMagick runs external programs for some formats, which
+// these limits do not apply to.
+func AllowMagickWithMaxPixels(allow bool) DecodeOption {
+	return func(c *decodeConfig) {
+		c.magick_with_max_pixels = allow
 	}
 }
 
@@ -450,7 +468,7 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 }
 
 func decode_all_magick(inp *types.Input, md *meta.Data, cfg *decodeConfig) (ans *Image, err error) {
-	mi, err := magick.OpenAll(inp, md, cfg.magick_callback)
+	mi, err := magick.OpenAllWithLimit(inp, md, cfg.magick_callback, cfg.max_pixels)
 	if err != nil {
 		return nil, err
 	}
@@ -496,10 +514,10 @@ func check_size(inp *types.Input, cfg *decodeConfig) (err error) {
 
 func decode_all(inp *types.Input, opts []DecodeOption) (ans *Image, err error) {
 	cfg := NewDecodeConfig(opts...)
-	if cfg.max_pixels > 0 {
+	if cfg.max_pixels > 0 && !cfg.magick_with_max_pixels {
 		cfg.backends = slices.DeleteFunc(cfg.backends, func(b Backend) bool { return b == MAGICK_IMAGE })
 		if len(cfg.backends) == 0 {
-			return nil, fmt.Errorf("MaxPixels cannot be used with the ImageMagick backend")
+			return nil, fmt.Errorf("using the ImageMagick backend with MaxPixels needs AllowMagickWithMaxPixels")
 		}
 	}
 	if !magick.HasMagick() {
@@ -525,7 +543,13 @@ func decode_all(inp *types.Input, opts []DecodeOption) (ans *Image, err error) {
 	}
 	if cfg.max_pixels > 0 {
 		if err = check_size(inp, cfg); err != nil {
-			return
+			if errors.Is(err, ErrTooManyPixels) || !slices.Contains(cfg.backends, MAGICK_IMAGE) {
+				return
+			}
+			// The size is unknown to Go, so only ImageMagick, which does its
+			// own check, can be used
+			cfg.backends = []Backend{MAGICK_IMAGE}
+			err = nil
 		}
 	}
 	var backend_err error
@@ -546,6 +570,11 @@ func decode_all(inp *types.Input, opts []DecodeOption) (ans *Image, err error) {
 		}
 		if backend_err == nil && ans != nil {
 			return
+		}
+		// Do not try another backend for an image that is over the limit. The
+		// JPEG XL decoder cannot tell that apart from an unsupported file.
+		if errors.Is(backend_err, ErrTooManyPixels) && !errors.Is(backend_err, jxl.ErrUnsupported) {
+			return nil, backend_err
 		}
 	}
 	if ans == nil && backend_err == nil {
