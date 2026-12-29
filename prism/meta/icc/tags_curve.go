@@ -276,6 +276,10 @@ func embeddedCurveDecoder(raw []byte) (any, int, error) {
 		}
 		return c, consumed, nil
 	default:
+		// check before allocating, as count is untrusted
+		if count < 0 || count > (len(raw)-12)/2 {
+			return nil, 0, errors.New("curv tag truncated")
+		}
 		points := make([]uint16, count)
 		_, err := binary.Decode(raw[12:], binary.BigEndian, points)
 		if err != nil {

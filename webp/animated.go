@@ -6,6 +6,7 @@ import (
 	"image"
 	"io"
 
+	"github.com/kovidgoyal/imaging/streams"
 	"golang.org/x/image/riff"
 	"golang.org/x/image/vp8"
 	"golang.org/x/image/vp8l"
@@ -102,11 +103,14 @@ func parseFrame(r *riff.Reader) (*Frame, error) {
 		return nil, errInvalidFormat
 	}
 
+	// ANMF headers are 16 bytes
+	if chunkLen < 16 {
+		return nil, errInvalidFormat
+	}
 	anmfHeader := parseANMFHeader(chunkData)
 
 	// buffer chunk data based on chunkLen for safety
 	// TODO(patricsss): establish if this is necessary, perhaps chunkData has a bounds
-	// ANMF headers are 16 bytes
 	wrappedChunkData, err := rewrap(chunkData, int(chunkLen-16))
 	if err != nil {
 		return nil, err
@@ -180,6 +184,9 @@ func decodeVp8Bitstream(chunkData io.Reader, chunkLen int) (*image.YCbCr, error)
 }
 
 func decodeAlpha(chunkData io.Reader, chunkLen int, h ANMFHeader) (alpha []byte, alphaStride int, err error) {
+	if chunkLen < 1 {
+		return nil, 0, errInvalidFormat
+	}
 	alphHeader := parseALPHHeader(chunkData)
 	// Length of the chunk minus 1 byte for the ALPH header
 	buf := make([]byte, chunkLen-1)
@@ -197,13 +204,9 @@ func decodeAlpha(chunkData io.Reader, chunkLen int, h ANMFHeader) (alpha []byte,
 }
 
 func rewrap(r io.Reader, length int) (io.Reader, error) {
-	data := make([]byte, length)
-	n, err := io.ReadFull(r, data)
+	data, err := streams.ReadExactly(r, int64(length))
 	if err != nil {
 		return nil, err
-	}
-	if n != length {
-		return nil, errInvalidFormat
 	}
 	return bytes.NewReader(data), nil
 }

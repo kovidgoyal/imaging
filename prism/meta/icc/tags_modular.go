@@ -107,7 +107,8 @@ func modularDecoder(raw []byte, _, output_colorspace ColorSpace) (ans any, err e
 			if err != nil {
 				return nil, err
 			}
-			block = block[consumed:]
+			// the padding after the last curve can be missing
+			block = block[min(consumed, len(block)):]
 			ans = append(ans, c.(Curve1D))
 		}
 		if len(ans) != num_curves_reqd {

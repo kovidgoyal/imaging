@@ -3,6 +3,8 @@ package icc
 import (
 	"fmt"
 	"sync"
+
+	"github.com/kovidgoyal/go-parallel"
 )
 
 type not_found struct {
@@ -87,6 +89,13 @@ func decode_array(data []byte) (ans any, err error) {
 }
 
 func parse_tag(sig Signature, data []byte, input_colorspace, output_colorspace ColorSpace) (result any, err error) {
+	// tags are parsed lazily, so this is not covered by the recover() in ReadProfile()
+	defer func() {
+		if r := recover(); r != nil {
+			result = nil
+			err = parallel.Format_stacktrace_on_panic(r, 1)
+		}
+	}()
 	if len(data) == 0 {
 		return nil, &not_found{sig}
 	}
@@ -228,11 +237,16 @@ func (t *TagTable) load_rgb_matrix(forward bool) (ans *Matrix3, err error) {
 	if err != nil {
 		return nil, err
 	}
-	rc, bc, gc := r.(*XYZType), g.(*XYZType), b.(*XYZType)
+	rc, rok := r.(*XYZType)
+	gc, gok := g.(*XYZType)
+	bc, bok := b.(*XYZType)
+	if !rok || !gok || !bok {
+		return nil, fmt.Errorf("the matrix column tags are not all of XYZ type: %T %T %T", r, g, b)
+	}
 	var m Matrix3
-	m[0][0], m[0][1], m[0][2] = rc.X, bc.X, gc.X
-	m[1][0], m[1][1], m[1][2] = rc.Y, bc.Y, gc.Y
-	m[2][0], m[2][1], m[2][2] = rc.Z, bc.Z, gc.Z
+	m[0][0], m[0][1], m[0][2] = rc.X, gc.X, bc.X
+	m[1][0], m[1][1], m[1][2] = rc.Y, gc.Y, bc.Y
+	m[2][0], m[2][1], m[2][2] = rc.Z, gc.Z, bc.Z
 	// stored in 2.15 format so need to scale, see
 	// BuildRGBInputMatrixShaper in lcms
 	m.Scale(MAX_ENCODEABLE_XYZ_INVERSE)

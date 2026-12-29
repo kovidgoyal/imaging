@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 
+	"github.com/kovidgoyal/imaging/streams"
+
 	"golang.org/x/image/riff"
 )
 
@@ -38,18 +40,13 @@ func (c SubChunkReader) Next() (riff.FourCC, io.Reader, uint32, error) {
 
 	fourCC := riff.FourCC{header[0], header[1], header[2], header[3]}
 	chunkLen := u32(header[4:8])
-	buf := make([]byte, chunkLen)
-	n, err = io.ReadFull(c.r, buf)
+	buf, err := streams.ReadExactly(c.r, int64(chunkLen))
 	if err != nil {
 		if err == io.ErrUnexpectedEOF {
 			return riff.FourCC{}, nil, 0, errInvalidFormat
 		}
 		return riff.FourCC{}, nil, 0, err
 	}
-	if n != int(chunkLen) {
-		return riff.FourCC{}, nil, 0, errInvalidFormat
-	}
-
 	// if chunkLen was odd, we need to maintain a 2-byte boundary per RIFF spec.
 	// in this case read off a single byte of padding to re-align with the next
 	// fourCC header

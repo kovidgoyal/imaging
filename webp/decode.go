@@ -12,6 +12,7 @@ import (
 	"image/color"
 	"io"
 
+	"github.com/kovidgoyal/imaging/streams"
 	"golang.org/x/image/riff"
 	"golang.org/x/image/vp8"
 	"golang.org/x/image/vp8l"
@@ -195,8 +196,8 @@ func readAlpha(chunkData io.Reader, widthMinusOne, heightMinusOne uint32, compre
 	case 0:
 		w := int(widthMinusOne) + 1
 		h := int(heightMinusOne) + 1
-		alpha = make([]byte, w*h)
-		if _, err := io.ReadFull(chunkData, alpha); err != nil {
+		// the dimensions are untrusted, so dont allocate before reading
+		if alpha, err = streams.ReadExactly(chunkData, int64(w)*int64(h)); err != nil {
 			return nil, 0, err
 		}
 		return alpha, w, nil

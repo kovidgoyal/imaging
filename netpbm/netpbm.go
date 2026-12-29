@@ -7,11 +7,14 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 
 	"github.com/kovidgoyal/go-parallel"
 	"github.com/kovidgoyal/imaging/nrgb"
+	"github.com/kovidgoyal/imaging/streams"
 	"github.com/kovidgoyal/imaging/types"
 )
 
@@ -183,7 +186,22 @@ func read_pam_header(br *bufio.Reader) (ans header, err error) {
 	return
 }
 
+// Reject dimensions for which computing the size of the pixel data would overflow
+func check_dimensions(h header) error {
+	const max_bytes_per_pixel = 8
+	hi, num_pixels := bits.Mul64(uint64(h.width), uint64(h.height))
+	if h.width > math.MaxInt32 || h.height > math.MaxInt32 || hi != 0 || num_pixels > math.MaxInt/max_bytes_per_pixel {
+		return fmt.Errorf("image dimensions are too large: %dx%d", h.width, h.height)
+	}
+	return nil
+}
+
 func read_header(br *bufio.Reader) (ans header, err error) {
+	defer func() {
+		if err == nil {
+			err = check_dimensions(ans)
+		}
+	}()
 	b := []byte{0, 0}
 	if _, err = io.ReadFull(br, b); err != nil {
 		return ans, err
@@ -202,7 +220,8 @@ func read_header(br *bufio.Reader) (ans header, err error) {
 
 func ascii_range_over_values(br *bufio.Reader, h header, callback func(uint32, []uint8) []uint8) (ans []uint8, err error) {
 	anssz := h.width * h.height * h.num_bytes_per_pixel()
-	ans = make([]uint8, 0, anssz)
+	// the dimensions are untrusted, so grow the buffer as values are read
+	ans = make([]uint8, 0, min(anssz, 64*1024))
 	for uint(len(ans)) < anssz {
 		token, err := br.ReadString(' ')
 		if err != nil && err != io.EOF {
@@ -349,9 +368,8 @@ func skip_whitespace_before_pixel_data(br *bufio.Reader, num_of_bytes_needed uin
 			break
 		}
 	}
-	ans := make([]byte, num_of_bytes_needed)
-	_, err := io.ReadFull(br, ans)
-	return ans, err
+	// num_of_bytes_needed comes from the untrusted dimensions in the header
+	return streams.ReadExactly(br, int64(num_of_bytes_needed))
 }
 
 func rescale(v uint32, num, den uint32) uint32 {

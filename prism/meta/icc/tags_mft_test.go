@@ -117,7 +117,7 @@ func TestMFTTag(t *testing.T) {
 	m := MFT{
 		in_channels: 3, out_channels: 3, grid_points: gp,
 		input_curve: NewCurveTransformer("test", c, c, c), output_curve: NewCurveTransformer("test", c, c, c),
-		clut: make_clut(gp, 3, 3, curve_points(make_curve(expectedValues(gp, 3))), true, false), matrix: &im,
+		clut: make_clut(gp, 3, 3, curve_points(make_curve(3*gp[0]*gp[1]*gp[2])), true, false), matrix: &im,
 	}
 
 	roundtrip := func() {

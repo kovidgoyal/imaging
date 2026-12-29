@@ -64,10 +64,16 @@ func decode_clut_table(raw []byte, bytes_per_channel, OutputChannels int, grid_p
 	if expected_num_of_output_channels != OutputChannels {
 		return nil, 0, fmt.Errorf("CLUT table number of output channels %d inappropriate for output_colorspace: %s", OutputChannels, output_colorspace)
 	}
-	expected_num_of_values := expectedValues(grid_points, OutputChannels)
+	if bytes_per_channel != 1 && bytes_per_channel != 2 {
+		return nil, 0, fmt.Errorf("CLUT table has invalid number of bytes per channel: %d", bytes_per_channel)
+	}
+	expected_num_of_values, ok := expectedValues(grid_points, OutputChannels, math.MaxInt/2)
+	if !ok {
+		return nil, 0, fmt.Errorf("CLUT table is too large, grid points: %v", grid_points)
+	}
 	consumed = bytes_per_channel * expected_num_of_values
 	if len(raw) < consumed {
-		return nil, 0, fmt.Errorf("CLUT table too short %d < %d", len(raw), bytes_per_channel*expected_num_of_values)
+		return nil, 0, fmt.Errorf("CLUT table too short %d < %d", len(raw), consumed)
 	}
 	ans = make([]unit_float, expected_num_of_values)
 	if bytes_per_channel == 1 {
@@ -111,12 +117,17 @@ func embeddedClutDecoder(raw []byte, InputChannels, OutputChannels int, output_c
 	return make_clut(gridPoints, InputChannels, OutputChannels, values, false, prefer_trilinear), nil
 }
 
-func expectedValues(gridPoints []int, outputChannels int) int {
-	expectedPoints := 1
+// The number of values in a CLUT, ok is false if it is larger than limit. Checks
+// at every step so that the multiplication cannot overflow.
+func expectedValues(gridPoints []int, outputChannels, limit int) (ans int, ok bool) {
+	ans = outputChannels
 	for _, g := range gridPoints {
-		expectedPoints *= int(g)
+		if g > 0 && ans > limit/g {
+			return 0, false
+		}
+		ans *= g
 	}
-	return expectedPoints * outputChannels
+	return ans, ans <= limit
 }
 
 func (c *TrilinearInterpolate) IOSig() (int, int)                      { return c.d.num_inputs, c.d.num_outputs }

@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math"
+	"slices"
 )
 
 // BufferedReadSeeker wraps an io.ReadSeeker to provide buffering.
@@ -122,6 +124,32 @@ func Skip(r io.Reader, amt int64) (err error) {
 	}
 	_, err = io.CopyN(io.Discard, r, amt)
 	return
+}
+
+// Read exactly n bytes, with the same errors as io.ReadFull(). Use this when n
+// comes from untrusted data, such as a length field in a file, as memory is
+// allocated only as the data actually arrives, rather than up front.
+func ReadExactly(r io.Reader, n int64) ([]byte, error) {
+	if n < 0 || uint64(n) > math.MaxInt {
+		return nil, fmt.Errorf("invalid number of bytes to read: %d", n)
+	}
+	const initial_size = 64 * 1024
+	ans := make([]byte, 0, min(n, initial_size))
+	for int64(len(ans)) < n {
+		if len(ans) == cap(ans) {
+			ans = slices.Grow(ans, int(min(n-int64(len(ans)), int64(len(ans)))))
+		}
+		limit := int(min(n, int64(cap(ans))))
+		read, err := io.ReadFull(r, ans[len(ans):limit])
+		ans = ans[:len(ans)+read]
+		if err != nil {
+			if err == io.EOF && len(ans) > 0 {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+	}
+	return ans, nil
 }
 
 // Read a single byte from the reader

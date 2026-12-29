@@ -50,7 +50,7 @@ func descDecoder(raw []byte) (any, error) {
 		return nil, errors.New("desc tag too short")
 	}
 	asciiLen := int(binary.BigEndian.Uint32(raw[8:12]))
-	if asciiLen < 1 || 12+asciiLen > len(raw) {
+	if asciiLen < 1 || asciiLen > len(raw)-12 {
 		return nil, errors.New("invalid ASCII length in desc tag")
 	}
 	ascii := raw[12 : 12+asciiLen]
@@ -65,7 +65,7 @@ func descDecoder(raw []byte) (any, error) {
 
 	unicodeCount := int(binary.BigEndian.Uint32(raw[offset : offset+4]))
 	offset += 4
-	if len(raw) < offset+(unicodeCount*2) {
+	if unicodeCount < 0 || unicodeCount > (len(raw)-offset)/2 {
 		return nil, errors.New("desc tag truncated: missing UTF-16 data")
 	}
 	unicodeData := raw[offset : offset+(unicodeCount*2)]
@@ -143,10 +143,16 @@ func mlucDecoder(raw []byte) (any, error) {
 	if recordSize != 12 {
 		return nil, fmt.Errorf("unexpected mluc record size: %d", recordSize)
 	}
-	if len(raw) < 16+(count*recordSize) {
+	if count < 0 || count > (len(raw)-16)/recordSize {
 		return nil, fmt.Errorf("mluc tag too small for %d records", count)
 	}
 	tag := &MultiLocalizedTag{Strings: make([]LocalizedString, 0, count)}
+	// Records can point to the same or overlapping strings, so without a limit a
+	// small tag can decode to a huge amount of text. Decode each string only
+	// once and limit the total size of the distinct ones.
+	type location struct{ offset, length int }
+	seen := make(map[location]string)
+	budget := 4 * len(raw)
 	for i := range count {
 		base := 16 + i*recordSize
 		langCode := string(raw[base : base+2])
@@ -154,12 +160,19 @@ func mlucDecoder(raw []byte) (any, error) {
 		strLen := int(binary.BigEndian.Uint32(raw[base+4 : base+8]))
 		strOffset := int(binary.BigEndian.Uint32(raw[base+8 : base+12]))
 
-		if strOffset+strLen > len(raw) || strLen%2 != 0 {
+		if strOffset < 0 || strLen < 0 || strLen > len(raw)-strOffset || strLen%2 != 0 {
 			return nil, fmt.Errorf("invalid string offset/length in mluc record %d", i)
 		}
 
-		strData := raw[strOffset : strOffset+strLen]
-		decoded := decodeUTF16BE(strData)
+		key := location{strOffset, strLen}
+		decoded, found := seen[key]
+		if !found {
+			if budget -= strLen; budget < 0 {
+				return nil, errors.New("mluc tag has too many overlapping strings")
+			}
+			decoded = decodeUTF16BE(raw[strOffset : strOffset+strLen])
+			seen[key] = decoded
+		}
 		tag.Strings = append(tag.Strings, LocalizedString{
 			Language: langCode,
 			Country:  countryCode,

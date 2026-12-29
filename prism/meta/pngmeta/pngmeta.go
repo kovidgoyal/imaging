@@ -34,11 +34,14 @@ func Load(r io.Reader) (md *meta.Data, imgStream io.Reader, err error) {
 	return
 }
 
+// Largest decompressed ICC profile we accept, to guard against zip bombs
+const maxICCProfileSize = 64 * 1024 * 1024
+
 func read_chunk(r io.Reader, length uint32) (ans []byte, err error) {
-	ans = make([]byte, length+4)
-	_, err = io.ReadFull(r, ans)
-	ans = ans[:len(ans)-4] // we dont care about the chunk CRC
-	return
+	if ans, err = streams.ReadExactly(r, int64(length)+4); err != nil {
+		return nil, err
+	}
+	return ans[:len(ans)-4], nil // we dont care about the chunk CRC
 }
 
 func skip_chunk(r io.Reader, length uint32) (err error) {
@@ -171,7 +174,10 @@ parseChunks:
 			}
 			defer zReader.Close()
 			profileData := &bytes.Buffer{}
-			_, err = io.Copy(profileData, zReader)
+			_, err = io.Copy(profileData, io.LimitReader(zReader, maxICCProfileSize+1))
+			if err == nil && profileData.Len() > maxICCProfileSize {
+				err = fmt.Errorf("ICC profile is larger than %d bytes", maxICCProfileSize)
+			}
 			if err == nil {
 				md.SetICCProfileData(profileData.Bytes())
 				if allMetadataExtracted() {

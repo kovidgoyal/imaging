@@ -168,8 +168,8 @@ func parseWebpExtended(r io.Reader, md *meta.Data, chunkLen uint32) error {
 				return err
 			}
 			if ch.ChunkType == chunkTypeEXIF {
-				data := make([]byte, ch.Length)
-				if _, err := io.ReadFull(r, data); err != nil {
+				data, err := streams.ReadExactly(r, int64(ch.Length))
+				if err != nil {
 					return err
 				}
 				md.SetExifData(data)
@@ -196,11 +196,7 @@ func readICCP(r io.Reader) ([]byte, error) {
 	}
 
 	// Extract ICCP.
-	data := make([]byte, ch.Length)
-	if _, err := io.ReadFull(r, data); err != nil {
-		return nil, err
-	}
-	return data, nil
+	return streams.ReadExactly(r, int64(ch.Length))
 }
 
 func verifySignature(r io.Reader) (bool, error) {

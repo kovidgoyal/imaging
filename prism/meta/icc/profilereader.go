@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/kovidgoyal/go-parallel"
+	"github.com/kovidgoyal/imaging/streams"
 )
 
 var _ = fmt.Println
@@ -73,23 +74,35 @@ func (pr *ProfileReader) readTagTable(tagTable *TagTable) (err error) {
 		Offset uint32
 		Size   uint32
 	}
-	endOfTagData := uint32(0)
-	tag_indices := make([]tagIndexEntry, tagCount)
-	if err = binary.Read(pr.reader, binary.BigEndian, tag_indices); err != nil {
+	// The tag count, offsets and sizes are all untrusted, so memory must only
+	// be allocated for data that is actually present, and the arithmetic done
+	// in 64 bits so that it cannot overflow.
+	const index_entry_size = 12
+	index_size := int64(tagCount) * index_entry_size
+	index_data, err := streams.ReadExactly(pr.reader, index_size)
+	if err != nil {
 		return fmt.Errorf("failed to read tag indices from ICC profile: %w", err)
 	}
-	for _, t := range tag_indices {
-		endOfTagData = max(endOfTagData, t.Offset+t.Size)
+	tag_indices := make([]tagIndexEntry, tagCount)
+	if _, err = binary.Decode(index_data, binary.BigEndian, tag_indices); err != nil {
+		return fmt.Errorf("failed to decode tag indices from ICC profile: %w", err)
 	}
-	tagDataOffset := 132 + tagCount*12
+	endOfTagData := int64(0)
+	for _, t := range tag_indices {
+		endOfTagData = max(endOfTagData, int64(t.Offset)+int64(t.Size))
+	}
+	tagDataOffset := 132 + index_size
 	if endOfTagData > tagDataOffset {
-		tagData := make([]byte, endOfTagData-tagDataOffset)
-		if _, err = io.ReadFull(pr.reader, tagData); err != nil {
+		tagData, err := streams.ReadExactly(pr.reader, endOfTagData-tagDataOffset)
+		if err != nil {
 			return fmt.Errorf("failed to read tag data from ICC profile: %w", err)
 		}
 		for _, t := range tag_indices {
-			startOffset := t.Offset - tagDataOffset
-			endOffset := startOffset + t.Size
+			startOffset := int64(t.Offset) - tagDataOffset
+			if startOffset < 0 {
+				return fmt.Errorf("ICC profile tag %s has invalid offset: %d", t.Sig, t.Offset)
+			}
+			endOffset := startOffset + int64(t.Size)
 			tagTable.add(t.Sig, int(startOffset), tagData[startOffset:endOffset])
 		}
 	}
