@@ -58,6 +58,14 @@ func TestPNGcICP(t *testing.T) {
 	require.True(t, metadata(data).IsSRGB())
 	require.Equal(t, pixel, decode(data))
 
+	// including an unspecified transfer function with known primaries
+	data = png_with_cicp(t, pixel, 1, 2, 0, 1)
+	require.Equal(t, pixel, decode(data))
+
+	// 8 is linear
+	data = png_with_cicp(t, pixel, 1, 8, 0, 1)
+	require.Equal(t, color.NRGBA{229, 168, 122, 128}, decode(data))
+
 	// as are chunks of the wrong size
 	for _, payload := range [][]byte{nil, {12}, {12, 13, 0}, {12, 13, 0, 1, 0}} {
 		data = png_with_cicp(t, pixel, payload...)

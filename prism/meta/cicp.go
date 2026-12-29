@@ -333,13 +333,12 @@ func init() {
 	transfer_functions[14] = tf1 // BT.2020 10-bit
 	transfer_functions[15] = tf1 // BT.2020 12-bit
 
-	// 2: Identity
-	transfer_functions[2] = TransferFunction{
-		ID: 2, Name: "Identity",
+	// 8: Linear. Note that 2 means unspecified, so it has no transfer function.
+	transfer_functions[8] = TransferFunction{
+		ID: 8, Name: "Identity",
 		OETF: func(v float64) float64 { return v },
 		EOTF: func(v float64) float64 { return v },
 	}
-	transfer_functions[8] = transfer_functions[2]
 
 	// 4: Gamma 2.2
 	tf4 := TransferFunction{
