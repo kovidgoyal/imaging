@@ -420,25 +420,46 @@ func (self *Image) Rotate270() {
 	self.Metadata.PixelWidth, self.Metadata.PixelHeight = self.Metadata.PixelHeight, self.Metadata.PixelWidth
 }
 
-// Resize all frames to the specified size
+// Scale the interval [low, high) on a canvas whose size changes from old_size
+// to new_size. Both ends are rounded the same way, so that intervals that touch
+// each other, or the edges of the canvas, still do so after scaling. The result
+// is never empty, as frames must not vanish.
+func scale_interval(low, high, old_size, new_size int) (int, int) {
+	if old_size <= 0 || new_size <= 0 {
+		return 0, new_size
+	}
+	scale := func(x int) int {
+		return int((2*int64(x)*int64(new_size) + int64(old_size)) / (2 * int64(old_size)))
+	}
+	new_low, new_high := scale(low), scale(high)
+	if low < old_size {
+		new_low = min(new_low, new_size-1)
+	}
+	return new_low, max(new_high, new_low+1)
+}
+
+// Resize all frames to the specified size. If one of width or height is 0, the
+// image aspect ratio is preserved.
 func (self *Image) Resize(width, height int, filter ResampleFilter) {
-	old_width, old_height := self.Bounds().Dx(), self.Bounds().Dy()
-	sx := float64(width) / float64(old_width)
-	sy := float64(height) / float64(old_height)
-	scaledx := func(x int) int { return int(float64(x) * sx) }
-	scaledy := func(y int) int { return int(float64(y) * sy) }
-	for i, f := range self.Frames {
-		if i == 0 {
-			f.Image = ResizeWithOpacity(f.Image, width, height, filter, IsOpaque(f.Image))
-		} else {
-			f.Image = ResizeWithOpacity(f.Image, scaledx(f.Image.Bounds().Dx()), scaledy(f.Image.Bounds().Dy()), filter, IsOpaque(f.Image))
-			f.TopLeft = image.Pt(scaledx(f.TopLeft.X), scaledy(f.TopLeft.Y))
+	canvas := self.Bounds()
+	if !canvas.Empty() {
+		if width == 0 && height > 0 {
+			_, width = scale_interval(0, canvas.Dx(), canvas.Dy(), height)
+		} else if height == 0 && width > 0 {
+			_, height = scale_interval(0, canvas.Dy(), canvas.Dx(), width)
 		}
+	}
+	for _, f := range self.Frames {
+		b := f.Bounds().Sub(canvas.Min)
+		left, right := scale_interval(b.Min.X, b.Max.X, canvas.Dx(), width)
+		top, bottom := scale_interval(b.Min.Y, b.Max.Y, canvas.Dy(), height)
+		f.Image = ResizeWithOpacity(f.Image, right-left, bottom-top, filter, IsOpaque(f.Image))
+		f.TopLeft = image.Pt(left, top)
 	}
 	if self.DefaultImage != nil {
 		self.DefaultImage = ResizeWithOpacity(self.DefaultImage, width, height, filter, IsOpaque(self.DefaultImage))
 	}
-	self.Metadata.PixelWidth, self.Metadata.PixelHeight = uint32(width), uint32(height)
+	self.Metadata.PixelWidth, self.Metadata.PixelHeight = uint32(max(0, width)), uint32(max(0, height))
 }
 
 // Paste all frames onto the specified background color (OVER alpha blend)
