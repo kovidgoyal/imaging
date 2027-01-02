@@ -86,10 +86,12 @@ func TestOpenSave(t *testing.T) {
 	options := [][]EncodeOption{
 		{
 			JPEGQuality(100),
+			JXLLossless(true),
 		},
 		{
 			JPEGQuality(99),
 			GIFDrawer(draw.FloydSteinberg),
+			JXLLossless(true),
 			GIFNumColors(256),
 			GIFQuantizer(quantizer{palette.Plan9}),
 			PNGCompressionLevel(png.BestSpeed),
@@ -102,11 +104,11 @@ func TestOpenSave(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 
-	for _, ext := range []string{"jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff"} {
+	for _, ext := range []string{"jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "jxl"} {
 		filename := filepath.Join(dir, "test."+ext)
 
 		img := imgWithoutAlpha
-		if ext == "png" {
+		if ext == "png" || ext == "jxl" {
 			img = imgWithAlpha
 		}
 

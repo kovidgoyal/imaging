@@ -35,6 +35,11 @@ type Image struct {
 	Metadata     *meta.Data  // image metadata
 	LoopCount    uint        // 0 means loop forever, 1 means loop once, ...
 	DefaultImage image.Image `json:"-"` // a "default image" for an animation that is not part of the actual animation
+
+	// The pixels are in the color space described by Metadata. When false
+	// they are sRGB, even if Metadata describes the color space that the
+	// image had before it was converted.
+	has_original_colors bool
 }
 
 func (self *Image) populate_from_apng(p *apng.APNG) {

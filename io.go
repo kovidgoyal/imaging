@@ -569,6 +569,7 @@ func decode_all(inp *types.Input, opts []DecodeOption) (ans *Image, err error) {
 			})
 		}
 		if backend_err == nil && ans != nil {
+			ans.has_original_colors = cfg.outputColorspace == NO_CHANGE_OF_COLORSPACE
 			return
 		}
 		// Do not try another backend for an image that is over the limit. The
@@ -659,7 +660,7 @@ const (
 var ErrUnsupportedFormat = errors.New("imaging: unsupported image format")
 
 // FormatFromExtension parses image format from filename extension:
-// "jpg" (or "jpeg"), "png", "gif", "tif" (or "tiff") and "bmp" are supported.
+// "jpg" (or "jpeg"), "png", "gif", "tif" (or "tiff"), "bmp" and "jxl" are supported.
 func FormatFromExtension(ext string) (Format, error) {
 	if f, ok := types.FormatExts[strings.ToLower(strings.TrimPrefix(ext, "."))]; ok {
 		return f, nil
@@ -668,7 +669,7 @@ func FormatFromExtension(ext string) (Format, error) {
 }
 
 // FormatFromFilename parses image format from filename:
-// "jpg" (or "jpeg"), "png", "gif", "tif" (or "tiff") and "bmp" are supported.
+// "jpg" (or "jpeg"), "png", "gif", "tif" (or "tiff"), "bmp" and "jxl" are supported.
 func FormatFromFilename(filename string) (Format, error) {
 	ext := filepath.Ext(filename)
 	return FormatFromExtension(ext)
@@ -680,6 +681,9 @@ type encodeConfig struct {
 	gifQuantizer        draw.Quantizer
 	gifDrawer           draw.Drawer
 	pngCompressionLevel png.CompressionLevel
+	jxlQuality          int
+	jxlEffort           int
+	jxlLossless         bool
 }
 
 var defaultEncodeConfig = encodeConfig{
@@ -688,6 +692,8 @@ var defaultEncodeConfig = encodeConfig{
 	gifQuantizer:        nil,
 	gifDrawer:           nil,
 	pngCompressionLevel: png.DefaultCompression,
+	jxlQuality:          jxl.DefaultQuality,
+	jxlEffort:           jxl.DefaultEffort,
 }
 
 // EncodeOption sets an optional parameter for the Encode and Save functions.
@@ -733,7 +739,35 @@ func PNGCompressionLevel(level png.CompressionLevel) EncodeOption {
 	}
 }
 
-// Encode writes the image img to w in the specified format (JPEG, PNG, GIF, TIFF or BMP).
+// JXLQuality returns an EncodeOption that sets the output JPEG XL quality.
+// Quality ranges from 1 to 100 inclusive, higher is better. Default is 90.
+// Note that even 100 is not lossless, use JXLLossless for that.
+func JXLQuality(quality int) EncodeOption {
+	return func(c *encodeConfig) {
+		c.jxlQuality = quality
+	}
+}
+
+// JXLLossless returns an EncodeOption that sets whether JPEG XL images are
+// encoded losslessly, in which case JXLQuality is ignored. Default is false.
+func JXLLossless(lossless bool) EncodeOption {
+	return func(c *encodeConfig) {
+		c.jxlLossless = lossless
+	}
+}
+
+// JXLEffort returns an EncodeOption that sets how much time is spent on making
+// JPEG XL images smaller. Effort ranges from 1 (fastest) to 9 (smallest).
+// Default is 7. Values above 7 only make a difference to lossless images.
+func JXLEffort(effort int) EncodeOption {
+	return func(c *encodeConfig) {
+		c.jxlEffort = effort
+	}
+}
+
+// Encode writes the image img to w in the specified format (JPEG, PNG, GIF, TIFF, BMP or JPEG XL).
+// JPEG XL is lossy by default, see JXLLossless. To encode animations, see
+// Image.EncodeAsPNG and Image.EncodeAsJXL.
 func Encode(w io.Writer, img image.Image, format Format, opts ...EncodeOption) error {
 	cfg := defaultEncodeConfig
 	for _, option := range opts {
@@ -768,6 +802,9 @@ func Encode(w io.Writer, img image.Image, format Format, opts ...EncodeOption) e
 
 	case BMP:
 		return bmp.Encode(w, img)
+
+	case JXL:
+		return jxl.Encode(w, to_jxl_image(img), cfg.jxl_options())
 	}
 
 	return ErrUnsupportedFormat
@@ -775,7 +812,7 @@ func Encode(w io.Writer, img image.Image, format Format, opts ...EncodeOption) e
 
 // Save saves the image to file with the specified filename.
 // The format is determined from the filename extension:
-// "jpg" (or "jpeg"), "png", "gif", "tif" (or "tiff") and "bmp" are supported.
+// "jpg" (or "jpeg"), "png", "gif", "tif" (or "tiff"), "bmp" and "jxl" are supported.
 //
 // Examples:
 //

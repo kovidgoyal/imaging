@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/kovidgoyal/imaging"
 )
@@ -37,8 +39,14 @@ func main() {
 	if err != nil {
 		return
 	}
-	err = img.EncodeAsPNG(out)
+	format := "PNG"
+	if strings.EqualFold(filepath.Ext(output_file), ".jxl") {
+		format = "JPEG XL"
+		err = img.EncodeAsJXL(out)
+	} else {
+		err = img.EncodeAsPNG(out)
+	}
 	if err == nil {
-		fmt.Println("PNG saved to:", output_file)
+		fmt.Println(format, "saved to:", output_file)
 	}
 }

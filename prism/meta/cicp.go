@@ -26,6 +26,13 @@ func (c CodingIndependentCodePoints) IsSRGB() bool {
 	return c == SRGB
 }
 
+// Primaries returns the chromaticities for the ColorPrimaries code point. The
+// second return value is false if the code point is not supported.
+func (c CodingIndependentCodePoints) Primaries() (Primaries, bool) {
+	p, ok := primaries[int(c.ColorPrimaries)]
+	return p, ok && p.Name != ""
+}
+
 func (c CodingIndependentCodePoints) VideoFullRangeIsValid() bool {
 	return c.VideoFullRange == 0 || c.VideoFullRange == 1
 }

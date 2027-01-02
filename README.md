@@ -4,7 +4,7 @@ This is pure Go code that makes working with images actually
 useable on top of the Go stdlib. In addition to the usual PNG/JPEG/WebP/TIFF/BMP/GIF
 formats that have been supported forever, this package adds support for 
 animated PNG, animated WebP, Google's new "jpegli" JPEG variant,
-JPEG XL (decoding only, including animations) and all the netPBM image formats.
+JPEG XL (decoding and encoding, including animations) and all the netPBM image formats.
 
 Additionally, this package support color management via ICC profiles and CICP
 metadata. Opening non-sRGB images automatically converts them to sRGB, so you
