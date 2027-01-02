@@ -246,8 +246,20 @@ const (
 	orientationRotate90    = 8
 )
 
-func fix_colors(images []*Frame, md *meta.Data, cfg *decodeConfig) error {
-	var err error
+func fix_colors(ans *Image, md *meta.Data, cfg *decodeConfig) error {
+	convert_all := func(f func(image.Image) (image.Image, error)) (err error) {
+		if ans.DefaultImage != nil {
+			if ans.DefaultImage, err = f(ans.DefaultImage); err != nil {
+				return err
+			}
+		}
+		for _, frame := range ans.Frames {
+			if frame.Image, err = f(frame.Image); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if md == nil || cfg.outputColorspace != SRGB_COLORSPACE {
 		return nil
 	}
@@ -257,12 +269,7 @@ func fix_colors(images []*Frame, md *meta.Data, cfg *decodeConfig) error {
 			return nil
 		}
 		if p := md.CICP.PipelineToSRGB(); p != nil {
-			for _, f := range images {
-				if f.Image, err = convert(p, f.Image); err != nil {
-					return err
-				}
-			}
-			return nil
+			return convert_all(func(img image.Image) (image.Image, error) { return convert(p, img) })
 		}
 		// Unsupported values, such as "unspecified", are ignored in favor of
 		// the ICC profile, if any, as required by the PNG specification
@@ -272,11 +279,9 @@ func fix_colors(images []*Frame, md *meta.Data, cfg *decodeConfig) error {
 		return err
 	}
 	if profile != nil {
-		for _, f := range images {
-			if f.Image, err = ConvertToSRGB(profile, cfg.rendering_intent, cfg.use_blackpoint_compensation, f.Image); err != nil {
-				return err
-			}
-		}
+		return convert_all(func(img image.Image) (image.Image, error) {
+			return ConvertToSRGB(profile, cfg.rendering_intent, cfg.use_blackpoint_compensation, img)
+		})
 	}
 	return nil
 }
@@ -370,7 +375,7 @@ func decode_all_go(r io.Reader, md *meta.Data, cfg *decodeConfig) (ans *Image, e
 			return
 		}
 		if cfg.outputColorspace != NO_CHANGE_OF_COLORSPACE {
-			if err = fix_colors(ans.Frames, ans.Metadata, cfg); err != nil {
+			if err = fix_colors(ans, ans.Metadata, cfg); err != nil {
 				return
 			}
 		}

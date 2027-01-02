@@ -361,12 +361,18 @@ func (self *Image) FlipH() {
 	for _, f := range self.Frames {
 		f.Image = FlipH(f.Image)
 	}
+	if self.DefaultImage != nil {
+		self.DefaultImage = FlipH(self.DefaultImage)
+	}
 }
 
 // Flip all frames vertically
 func (self *Image) FlipV() {
 	for _, f := range self.Frames {
 		f.Image = FlipV(f.Image)
+	}
+	if self.DefaultImage != nil {
+		self.DefaultImage = FlipV(self.DefaultImage)
 	}
 }
 
@@ -478,6 +484,9 @@ func (self *Image) Resize(width, height int, filter ResampleFilter) {
 			f.Image = ResizeWithOpacity(f.Image, scaledx(f.Image.Bounds().Dx()), scaledy(f.Image.Bounds().Dy()), filter, IsOpaque(f.Image))
 			f.TopLeft = image.Pt(scaledx(f.TopLeft.X), scaledy(f.TopLeft.Y))
 		}
+	}
+	if self.DefaultImage != nil {
+		self.DefaultImage = ResizeWithOpacity(self.DefaultImage, width, height, filter, IsOpaque(self.DefaultImage))
 	}
 	self.Metadata.PixelWidth, self.Metadata.PixelHeight = uint32(width), uint32(height)
 }
