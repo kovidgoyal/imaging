@@ -6,7 +6,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/kovidgoyal/go-parallel v1.1.1
 	github.com/kovidgoyal/go-shm v1.0.0
-	github.com/kovidgoyal/jxl v0.0.0-20261221082836-493582abae12
+	github.com/kovidgoyal/jxl v0.1.0
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
