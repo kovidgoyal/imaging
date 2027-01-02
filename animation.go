@@ -356,44 +356,29 @@ func (self *Image) SaveAsPNG(path string, mode fs.FileMode) error {
 	return self.EncodeAsPNG(f)
 }
 
-// Flip all frames horizontally
-func (self *Image) FlipH() {
+// Apply a flip/rotation to all frames and the default image. position returns
+// the new location of the top left corner of a frame, given the distances of
+// the frame from the left, top, right and bottom edges of the canvas.
+func (self *Image) transform_frames(transform func(image.Image) image.Image, position func(left, top, right, bottom int) image.Point) {
+	canvas := self.Bounds()
 	for _, f := range self.Frames {
-		f.Image = FlipH(f.Image)
+		b := f.Bounds()
+		f.TopLeft = position(b.Min.X-canvas.Min.X, b.Min.Y-canvas.Min.Y, canvas.Max.X-b.Max.X, canvas.Max.Y-b.Max.Y)
+		f.Image = transform(f.Image)
 	}
 	if self.DefaultImage != nil {
-		self.DefaultImage = FlipH(self.DefaultImage)
+		self.DefaultImage = transform(self.DefaultImage)
 	}
+}
+
+// Flip all frames horizontally
+func (self *Image) FlipH() {
+	self.transform_frames(FlipH, func(_, top, right, _ int) image.Point { return image.Pt(right, top) })
 }
 
 // Flip all frames vertically
 func (self *Image) FlipV() {
-	for _, f := range self.Frames {
-		f.Image = FlipV(f.Image)
-	}
-	if self.DefaultImage != nil {
-		self.DefaultImage = FlipV(self.DefaultImage)
-	}
-}
-
-type rotation struct {
-	angle_rads, cos, sin, center_x, center_y float64
-}
-
-func new_rotation(angle_deg float64, canvas_rect image.Rectangle) *rotation {
-	a := angle_deg * (math.Pi / 180.)
-	return &rotation{a, math.Cos(a), math.Sin(a), float64(canvas_rect.Dx()) / 2, float64(canvas_rect.Dy()) / 2}
-}
-
-func (r *rotation) apply(p image.Point) image.Point {
-	if (p == image.Point{}) {
-		return p
-	}
-	x := float64(p.X) - r.center_x
-	y := float64(p.Y) - r.center_y
-	rx := x*r.cos - y*r.sin
-	ry := x*r.sin + y*r.cos
-	return image.Pt(int(rx+r.center_x), int(ry+r.center_y))
+	self.transform_frames(FlipV, func(left, _, _, bottom int) image.Point { return image.Pt(left, bottom) })
 }
 
 func (self *Image) Bounds() image.Rectangle {
@@ -406,68 +391,33 @@ func (self *Image) Bounds() image.Rectangle {
 	return image.Rect(0, 0, int(self.Metadata.PixelWidth), int(self.Metadata.PixelHeight))
 }
 
-// Transpose all frames (flip and rotate 90)
+// Transpose all frames (flip horizontally and rotate 90 counter clockwise)
 func (self *Image) Transpose() {
-	r := new_rotation(90, self.Bounds())
-	for _, f := range self.Frames {
-		f.Image = Transpose(f.Image)
-		f.TopLeft = r.apply(f.TopLeft)
-	}
-	if self.DefaultImage != nil {
-		self.DefaultImage = Transpose(self.DefaultImage)
-	}
+	self.transform_frames(Transpose, func(left, top, _, _ int) image.Point { return image.Pt(top, left) })
 	self.Metadata.PixelWidth, self.Metadata.PixelHeight = self.Metadata.PixelHeight, self.Metadata.PixelWidth
 }
 
-// Transverse all frames (flip and rotate 90)
+// Transverse all frames (flip vertically and rotate 90 counter clockwise)
 func (self *Image) Transverse() {
-	r := new_rotation(90, self.Bounds())
-	for _, f := range self.Frames {
-		f.Image = Transverse(f.Image)
-		f.TopLeft = r.apply(f.TopLeft)
-	}
-	if self.DefaultImage != nil {
-		self.DefaultImage = Transverse(self.DefaultImage)
-	}
+	self.transform_frames(Transverse, func(_, _, right, bottom int) image.Point { return image.Pt(bottom, right) })
 	self.Metadata.PixelWidth, self.Metadata.PixelHeight = self.Metadata.PixelHeight, self.Metadata.PixelWidth
 }
 
 // Rotate all frames by 90 counter clockwise
 func (self *Image) Rotate90() {
-	r := new_rotation(90, self.Bounds())
-	for _, f := range self.Frames {
-		f.Image = Rotate90(f.Image)
-		f.TopLeft = r.apply(f.TopLeft)
-	}
-	if self.DefaultImage != nil {
-		self.DefaultImage = Rotate90(self.DefaultImage)
-	}
+	self.transform_frames(Rotate90, func(_, top, right, _ int) image.Point { return image.Pt(top, right) })
 	self.Metadata.PixelWidth, self.Metadata.PixelHeight = self.Metadata.PixelHeight, self.Metadata.PixelWidth
 }
 
 // Rotate all frames by 180 counter clockwise
 func (self *Image) Rotate180() {
-	r := new_rotation(180, self.Bounds())
-	for _, f := range self.Frames {
-		f.Image = Rotate180(f.Image)
-		f.TopLeft = r.apply(f.TopLeft)
-	}
-	if self.DefaultImage != nil {
-		self.DefaultImage = Rotate180(self.DefaultImage)
-	}
+	self.transform_frames(Rotate180, func(_, _, right, bottom int) image.Point { return image.Pt(right, bottom) })
 }
 
 // Rotate all frames by 270 counter clockwise
 func (self *Image) Rotate270() {
-	r := new_rotation(270, self.Bounds())
-	for _, f := range self.Frames {
-		f.Image = Rotate270(f.Image)
-		f.TopLeft = r.apply(f.TopLeft)
-	}
+	self.transform_frames(Rotate270, func(left, _, _, bottom int) image.Point { return image.Pt(bottom, left) })
 	self.Metadata.PixelWidth, self.Metadata.PixelHeight = self.Metadata.PixelHeight, self.Metadata.PixelWidth
-	if self.DefaultImage != nil {
-		self.DefaultImage = Rotate270(self.DefaultImage)
-	}
 }
 
 // Resize all frames to the specified size
